@@ -1,4 +1,4 @@
-.Phony: test clean
+.Phony: test clean new build_asan
 
 build: 
 	cmake -S src -B src/.build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

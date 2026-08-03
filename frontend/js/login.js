@@ -5,8 +5,6 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
     const passwd = document.getElementById("loginPasswd").value.trim();
     const error = document.getElementById("loginError");
 
-    localStorage.setItem("user_nick", login);
-
     error.textContent = "";
 
     try {
@@ -14,6 +12,8 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
 
         // сохраняем токен
         localStorage.setItem("auth_token", token);
+        // сохраняем никнейм
+        localStorage.setItem("user_nick", login);
 
         // автоматический переход
         window.location.href = "game_list.html";

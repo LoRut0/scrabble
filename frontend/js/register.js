@@ -9,10 +9,16 @@ document.getElementById("registerForm").addEventListener("submit", async (e) => 
     error.textContent = "";
 
     try {
-        const returnedNick = await apiPost("/reg", { email, passwd, nick });
+        const returnedStr = await apiPost("/reg", { email, passwd, nick });
 
-        localStorage.setItem("user_nick", returnedNick);
+        const token = await apiPost("/login", { nick, passwd });
 
+        // сохраняем токен
+        localStorage.setItem("auth_token", token);
+        // сохраняем никнейм
+        localStorage.setItem("user_nick", nick);
+
+        // автоматический переход
         window.location.href = "game_list.html";
 
         alert("Регистрация успешна! Добро пожаловать, " + returnedNick);

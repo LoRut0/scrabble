@@ -143,7 +143,7 @@ RegistrationHandler::HandleRequest(server::http::HttpRequest &request,
     switch (register_new_user_(email, passwd, nick)) {
     case RegistrationStatus::OK:
         request.SetResponseStatus(server::http::HttpStatus::OK);
-        return {"100"};
+        return {};
     case RegistrationStatus::NicknameExists:
         request.SetResponseStatus(server::http::HttpStatus::kBadRequest);
         return {"NicknameExists"};
@@ -256,27 +256,22 @@ inline constexpr std::string_view LoginQueryEmail = R"~(
 )~";
 
 bool LoginHandler::define_login_type_(const std::string &login) const {
-    // TODO: to think of something better?
     if (login.find('@') != std::string::npos)
-        return 0;
-    return 1;
+        return 1;
+    return 0;
 }
 
 LoginHandler::LoginStatus
 LoginHandler::login_checker_(const std::string &login,
                              const std::string &passwd, int &user_id) const {
-    // storages::sqlite::ResultSet result = (define_login_type_(login))
-    //     ? sqlite_client_->Execute(
-    //           storages::sqlite::OperationType::kReadOnly,
-    //           LoginQueryEmail.data(),
-    //           login)
-    //     : sqlite_client_->Execute(
-    //           storages::sqlite::OperationType::kReadOnly,
-    //           LoginQueryNick.data(),
-    //           login);
     storages::sqlite::ResultSet result =
-        sqlite_client_->Execute(storages::sqlite::OperationType::kReadOnly,
-                                LoginQueryNick.data(), login);
+        define_login_type_(login)
+            ? sqlite_client_->Execute(
+                  storages::sqlite::OperationType::kReadOnly,
+                  LoginQueryEmail.data(), login)
+            : sqlite_client_->Execute(
+                  storages::sqlite::OperationType::kReadOnly,
+                  LoginQueryNick.data(), login);
     std::optional<UserDBInfo> user_info =
         std::move(result).AsOptionalSingleRow<UserDBInfo>();
     if (!user_info)
