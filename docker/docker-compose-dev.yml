@@ -2,14 +2,28 @@ services:
   dev:
     build:
       context: .
+      network: host
+      args:
+        HTTP_PROXY: http://127.0.0.1:10809
+        HTTPS_PROXY: http://127.0.0.1:10809
       dockerfile: Dockerfile.dev
+
+    network_mode: host
+    environment:
+      HTTP_PROXY: http://127.0.0.1:10809
+      HTTPS_PROXY: http://127.0.0.1:10809
+      NO_PROXY: localhost,127.0.0.1
+
     image: scryablya:dev
     container_name: scryablya-dev
-    ports:
-      - 8080:8080
+    # doesn't work in network_mode: host
+    # ports:
+    #   - 8080:8080
     volumes:
       - ${DIR}:/workspace
       - ~/.config/nvim:/home/ubuntu/.config/nvim
+      - ~/.claude:/home/ubuntu/.claude
+      - ~/.claude.json:/home/ubuntu/.claude.json
     user: "${HOST_UID}:${HOST_GID}"
     working_dir: /workspace
     stdin_open: true

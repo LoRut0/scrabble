@@ -1,13 +1,18 @@
 FROM scryablya AS dev
 
+# enable pipefail so a failed curl aborts the build instead of piping garbage into bash
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # Install latest Neovim
 RUN curl -LO https://github.com/neovim/neovim/releases/download/v0.11.6/nvim-linux-x86_64.tar.gz \
     && tar -C /opt -xzf nvim-linux-x86_64.tar.gz \
     && ln -s /opt/nvim-linux-x86_64/bin/nvim /usr/local/bin/nvim \
     && rm nvim-linux-x86_64.tar.gz
 
+
 # Install Neovim + useful tools for LazyVim
-RUN apt update && apt install -y \
+RUN apt-get update && apt-get install -y \
+    fzf \
     git \
     curl \
     ripgrep \
@@ -20,6 +25,18 @@ RUN apt update && apt install -y \
     python3 \
     python3-pip
 
+# Installing under default user
+ARG USERNAME=ubuntu
+USER $USERNAME
+ENV HOME=/home/$USERNAME
+ENV PATH="$HOME/.local/bin:$PATH"
+
+# installing claude code
+WORKDIR /tmp
+RUN curl -fsSL https://claude.ai/install.sh | bash
+
+
 # Optional but recommended
 ENV EDITOR=nvim
 WORKDIR /workspace
+

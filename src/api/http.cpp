@@ -618,12 +618,6 @@ std::string GameHandler::start_game_(server::http::HttpRequest &request,
     std::shared_ptr<ScrabbleGame::GameRoom> game =
         game_storage_client_->get_game_room(game_id);
 
-    // Register the room's own membership list into the game. players_ is the
-    // single source of truth (also used by the websocket auth check), so we do
-    // not re-query it from SQL, which could diverge and leave an authenticated
-    // player absent from state_.players.
-    game->set_players();
-
     game->start();
 
     // TODO: check if user is host

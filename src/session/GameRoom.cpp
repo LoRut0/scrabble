@@ -45,7 +45,8 @@ void GameRoom::send_new_states() {
     }
 }
 
-void GameRoom::receive_message(const int user_id, const std::string &msg) {
+void GameRoom::receive_message(const u_int64_t user_id,
+                               const std::string &msg) {
     formats::json::Value json_msg{formats::json::FromString(msg)};
 
     const std::string action_str = json_msg["action"].As<std::string>();
@@ -305,6 +306,12 @@ bool GameRoom::check_if_users_move_(const int user_id) {
 }
 
 bool GameRoom::start() {
+    // Register the room's own membership list into the game. players_ is the
+    // single source of truth (also used by the websocket auth check), so we do
+    // not re-query it from SQL, which could diverge and leave an authenticated
+    // player absent from state_.players.
+    set_players();
+
     if ((int)players_.size() != game_.get_players_max())
         return false;
     ongoing_ = true;

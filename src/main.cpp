@@ -19,8 +19,8 @@ int main(int argc, char *argv[]) {
             .Append<services::http::LoginHandler>()
             .Append<services::http::RegistrationHandler>()
             .Append<services::cors::CorsHandler>()
-            .Append<ScrabbleGame::StorageComponent>()
             .Append<components::SQLite>("sqlitedb")
+            .Append<ScrabbleGame::StorageComponent>()
             .Append<components::TestsuiteSupport>()
             .Append<clients::dns::Component>();
     return utils::DaemonMain(argc, argv, component_list);

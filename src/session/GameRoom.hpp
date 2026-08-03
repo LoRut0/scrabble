@@ -21,13 +21,26 @@ namespace ScrabbleGame {
 class GameRoom {
   public:
     GameRoom(const u_int64_t game_id, ScrabbleGame &&game);
+
+    /*
+     * @brief registers {session} for {user_id} in this room, adding the
+     *        user to players_ and storing the session in sessions_
+     */
     void attach_session(const u_int64_t user_id,
                         std::shared_ptr<PlayerSession> session);
 
+    /*
+     * @brief blocks until a new message is available for {user_id} and
+     *        returns it, popping it from that user's session queue
+     */
     const std::string wait_for_message(const u_int64_t user_id);
-    void send_new_states();
 
-    void receive_message(const int user_id, const std::string &msg);
+    /*
+     * @brief parses {msg} as a JSON action from {user_id} and dispatches it
+     *        to the corresponding action handler (change/end/pass/etc.);
+     *        rejects the action if the game has not started yet
+     */
+    void receive_message(const u_int64_t user_id, const std::string &msg);
 
     u_int64_t game_id() const;
 
@@ -36,13 +49,6 @@ class GameRoom {
      * @returns {index} in players_ or {-1} if player is not in game
      */
     int check_for_user(const u_int64_t user_id) const;
-
-    /*
-     * @brief registers this room's players_ (the single source of truth,
-     *        also used by check_for_user) in the underlying ScrabbleGame,
-     *        filling state_.players/playersState from it
-     */
-    void set_players();
 
     // TODO: some logic for ongoing_ game
     bool start();
@@ -114,6 +120,15 @@ class GameRoom {
 
     formats::json::Value public_state_();
     formats::json::Value private_state_(const u_int64_t user_id);
+
+    void send_new_states();
+
+    /*
+     * @brief registers this room's players_ (the single source of truth,
+     *        also used by check_for_user) in the underlying ScrabbleGame,
+     *        filling state_.players/playersState from it
+     */
+    void set_players();
 };
 
 } // namespace ScrabbleGame
