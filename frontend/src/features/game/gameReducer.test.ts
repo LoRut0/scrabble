@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SIZE, MAX_SIZE, fieldSchema } from '../../shared/field'
+import { DEFAULT_SIZE, MAX_SIZE, fieldSchema, openingCells } from '../../shared/field'
 import { canSubmit, editCell, gameReducer, initialState, placement, type GameState } from './gameReducer'
 import { myTurn, parseFrame, type Snapshot } from './protocol'
 
@@ -29,6 +29,16 @@ function put(state: GameState, index: number, x: number, y: number) {
 }
 
 describe('game protocol', () => {
+  it('marks the central cells until a word has been submitted', () => {
+    expect(openingCells(snapshot(-1).public.letters)).toEqual(new Set([7 * 15 + 7]))
+    expect(openingCells(snapshot(-1, 5, 4).public.letters)).toEqual(new Set([7, 12]))
+    expect(openingCells(snapshot(-1, 4, 5).public.letters)).toEqual(new Set([9, 10]))
+    const { letters } = snapshot(-1, 6, 4).public
+    expect(openingCells(letters)).toEqual(new Set([8, 9, 14, 15]))
+    letters[3][2] = 'А'
+    expect(openingCells(letters)).toBeUndefined()
+  })
+
   it('distinguishes lobby, errors, incomplete data and zero-point turns', () => {
     expect(parseFrame('{"ongoing":false}')).toEqual({ ongoing: false })
     expect(parseFrame('{"error":"Not your move"}')).toEqual({ error: 'Not your move' })
@@ -140,10 +150,15 @@ describe('local draft', () => {
     expect(canSubmit(gameReducer(ready, { type: 'draft', tiles: [] }))).toBe(false)
   })
 
-  it('keeps rejected tiles editable and discards a draft when the turn ends', () => {
+  it.each([
+    ['Invalid placement', 'Проверьте расположение'],
+    ['First word must cover the center', 'центр поля'],
+    ['Tiles are not connected', 'касаться стороной'],
+    ['Tiles not in hand', 'В руке не хватает фишек'],
+  ])('keeps rejected tiles editable after %s and discards them when the turn ends', (error, message) => {
     const draft = put(receive(initialState, snapshot(-1)), 2, 7, 7)
-    const rejected = gameReducer(draft, { type: 'receive', frame: { error: 'Invalid placement' }, settled: true })
-    expect(rejected.error).toBeTruthy()
+    const rejected = gameReducer(draft, { type: 'receive', frame: { error }, settled: true })
+    expect(rejected.error).toContain(message)
     expect(rejected.draft).toEqual(draft.draft)
     expect(canSubmit(rejected)).toBe(false)
     const passed = receive(gameReducer(rejected, { type: 'send', command: { action: 'pass' } }), snapshot())

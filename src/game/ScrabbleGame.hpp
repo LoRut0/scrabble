@@ -111,6 +111,8 @@ struct GameState {
     std::vector<int64_t> players;
 
     std::vector<char32_t> bag;
+    // Count successful placements only. Passing and exchanging leave the board unchanged.
+    int submitted_moves = 0;
     // Both matrices use [x][y]. A bonus is active while its square is empty.
     Letters board_letters;
     Prices board_prices;
@@ -287,9 +289,12 @@ class ScrabbleGame {
      */
     std::string TilesCheck_();
 
+    class BoardPreview;
+
     // Add the word through this tile to the pending score or return an error.
-    std::string ScoreWord_(const Letters &board, const std::vector<int> &tile,
-                           bool horizontal, int &score) const;
+    std::string ScoreWord_(const BoardPreview &board,
+                           const std::vector<int> &tile, bool horizontal,
+                           int &score) const;
 };
 
 } // namespace ScrabbleGame

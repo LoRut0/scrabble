@@ -7,10 +7,11 @@ type FieldGridProps = {
   prices: number[][]
   enabled: boolean
   onCell: (x: number, y: number) => void
+  opening?: ReadonlySet<number>
   tileAt?: (x: number, y: number) => { letter: string; pending?: boolean } | undefined
 }
 
-export function FieldGrid({ label, prices, enabled, onCell, tileAt }: FieldGridProps) {
+export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening }: FieldGridProps) {
   const width = prices.length
   const height = prices[0].length
   const [focus, setFocus] = useState<number | null>(null)
@@ -44,10 +45,13 @@ export function FieldGrid({ label, prices, enabled, onCell, tileAt }: FieldGridP
           const info = tile && tileInfo(tile.letter)
           const state = tile ? (tile.pending ? 'pending' : 'placed') : 'empty'
           const disabled = !enabled || state === 'placed'
-          const title = (info?.label ?? bonus.label) + (tile?.pending ? ', вернуть в руку' : '')
+          const isOpeningCell = !tile && opening?.has(i)
+          const title = (info?.label ?? bonus.label) + (isOpeningCell ? ', центр для первого слова' : '')
+            + (tile?.pending ? ', вернуть в руку' : '')
           return (
             <button key={i} type="button" className={styles.cell + ' ' + (tile ? styles.face : styles.bonus)}
               data-x={x} data-y={y} data-state={state} data-bonus={code} data-points={info?.points}
+              data-opening={isOpeningCell}
               tabIndex={i === active && enabled ? 0 : -1} aria-disabled={disabled}
               aria-label={'Столбец ' + (x + 1) + ', ряд ' + (y + 1) + ', ' + title}
               title={title} onFocus={() => setFocus(i)} onKeyDown={event => moveFocus(event, i)}

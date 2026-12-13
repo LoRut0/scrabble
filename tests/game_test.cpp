@@ -64,23 +64,135 @@ Game UniformGame(Prices prices, int rack = 7) {
     return game;
 }
 
+void TestOpeningWord() {
+    auto game = UniformGame(Prices(15, std::vector<int>(15)));
+    const auto &state = game.get_game_state();
+    const auto off_center = "First word must cover the center";
+    game.Pass();
+    Expect(game.Change(2, {U'А'}) && state.submitted_moves == 0,
+           "passing and exchanging do not count as placements");
+    Expect(game.TryPlaceTiles({{8, 7}, {7, 7}}, {U'А', U'А'}).empty() &&
+               state.submitted_moves == 0,
+           "a centered preview keeps the opening rule active");
+    Expect(game.TryPlaceTiles({{7, 6}, {8, 6}}, {U'А', U'А'}) == off_center &&
+               game.SubmitWord() == -1 && state.submitted_moves == 0 &&
+               !state.board_letters[7][7] && game.whose_move_id() == 1,
+           "an off-center edit invalidates the opening preview");
+    Expect(game.TryPlaceTiles({{6, 7}, {6, 8}}, {U'А', U'А'}) == off_center,
+           "the middle row alone is insufficient");
+    Expect(game.TryPlaceTiles({{7, 7}}, {U'А'}) == "No word formed",
+           "the center alone is not a word");
+    Expect(game.TryPlaceTiles({{7, 7}, {7, 6}}, {U'А', U'А'}).empty() &&
+               game.SubmitWord() == 2 && state.submitted_moves == 1,
+           "a vertical opening covers the center");
+    Expect(game.TryPlaceTiles({{8, 5}, {8, 6}}, {U'А', U'А'}).empty() &&
+               game.SubmitWord() == 4 && state.submitted_moves == 2,
+           "a main word and a crossing away from the center count as one move");
+
+    auto rectangle = UniformGame(Prices(5, std::vector<int>(4)));
+    for (int y : {1, 2}) {
+        Expect(rectangle.TryPlaceTiles({{1, y}, {2, y}}, {U'А', U'А'}).empty(),
+               "either middle row is allowed on a 5 by 4 board");
+    }
+    Expect(rectangle.TryPlaceTiles({{0, 1}, {1, 1}}, {U'А', U'А'}) == off_center,
+           "an odd width has only one middle column");
+
+    auto even = UniformGame(Prices(6, std::vector<int>(4)));
+    for (int y : {1, 2}) {
+        for (int x : {2, 3}) {
+            const int outside = x == 2 ? 1 : 4;
+            Expect(even.TryPlaceTiles({{outside, y}, {x, y}}, {U'А', U'А'}).empty(),
+                   "any one of the four center cells is enough");
+        }
+    }
+    Expect(even.TryPlaceTiles({{2, 0}, {3, 0}}, {U'А', U'А'}) == off_center,
+           "even boards still require a middle row");
+}
+
 void TestVerticalEdge() {
-    auto game = UniformGame(Prices(1, std::vector<int>(64)));
+    auto game = UniformGame(Prices(1, std::vector<int>(64)), 30);
     Expect(game.width() == 1 && game.height() == 64, "tall board dimensions");
-    Expect(game.TryPlaceTiles({{0, 61}, {0, 60}}, {U'А', U'А'}).empty() &&
-               game.SubmitWord() == 2,
-           "vertical word beyond row 15");
-    Expect(game.TryPlaceTiles({{0, 62}, {0, 59}}, {U'А', U'А'}).empty() &&
-               game.SubmitWord() == 4,
+    Coordinates opening;
+    for (int y = 61; y >= 32; --y)
+        opening.push_back({0, y});
+    Expect(game.TryPlaceTiles(std::move(opening),
+                              std::vector<char32_t>(30, U'А')).empty() &&
+               game.SubmitWord() == 30,
+           "vertical word from the center towards the bottom edge");
+    Expect(game.TryPlaceTiles({{0, 62}, {0, 31}}, {U'А', U'А'}).empty() &&
+               game.SubmitWord() == 32,
            "old tiles bridge a gap");
     Expect(game.TryPlaceTiles({{0, 63}}, {U'А'}).empty() &&
-               game.SubmitWord() == 5,
+               game.SubmitWord() == 33,
            "single tile at the bottom edge extends an existing word");
     const auto &state = game.get_game_state();
-    Expect(state.playersState[0].score == 7 && state.playersState[1].score == 4,
+    Expect(state.playersState[0].score == 63 && state.playersState[1].score == 32,
            "credit each turn to its player");
     Expect(!game.TryPlaceTiles({{0, 63}}, {U'А'}).empty(),
            "reject an occupied cell");
+}
+
+void TestConnectedPlacement() {
+    auto game = UniformGame(Prices(4, std::vector<int>(4)));
+    game.Pass();
+    Expect(game.TryPlaceTiles({{0, 1}, {1, 1}}, {U'А', U'А'}).empty() &&
+               game.SubmitWord() == 2,
+           "allow an opening word after a pass");
+
+    const auto &state = game.get_game_state();
+    const auto board = state.board_letters;
+    const auto hand = state.playersState[0].hand;
+    Expect(game.TryPlaceTiles({{3, 1}, {2, 1}}, {U'А', U'А'}).empty() &&
+               game.get_pending_score() == 4,
+           "the last tile in the request can connect an extension");
+    Expect(game.TryPlaceTiles({{0, 3}, {1, 3}}, {U'А', U'А'}) ==
+               "Tiles are not connected",
+           "reject a separate word even when its own tiles touch");
+    Expect(game.get_pending_score() == -1 && game.SubmitWord() == -1 &&
+               state.board_letters == board && state.playersState[0].hand == hand &&
+               state.playersState[0].score == 0 && game.whose_move_id() == 1,
+           "a disconnected edit invalidates the preview without spending a turn");
+    Expect(game.TryPlaceTiles({{2, 2}, {2, 3}}, {U'А', U'А'}) ==
+               "Tiles are not connected",
+           "diagonal contact does not connect a word");
+    Expect(game.TryPlaceTiles({{2, 2}, {1, 2}}, {U'А', U'А'}).empty() &&
+               game.SubmitWord() == 4,
+           "one perpendicular crossing connects a parallel word");
+}
+
+void TestHandValidation() {
+    auto game = UniformGame(Prices(3, {0}), 2);
+    const auto &state = game.get_game_state();
+    const auto hand = state.playersState[0].hand;
+    const auto bag = state.bag;
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}).empty(),
+           "two matching tiles can be used together");
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'Б'}) ==
+               "Tiles not in hand",
+           "reject an unavailable letter");
+    Expect(game.get_pending_score() == -1 && game.SubmitWord() == -1 &&
+               !state.board_letters[0][0] && !state.board_letters[1][0] &&
+               state.playersState[0].score == 0 && game.whose_move_id() == 1,
+           "an unavailable letter invalidates the previous draft");
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}, {2, 0}}, {U'А', U'А', U'А'}) ==
+               "Tiles not in hand",
+           "reject more tiles than the player holds");
+    Expect(!game.Change(1, {U'А', U'Б'}) && state.playersState[0].hand == hand &&
+               state.bag == bag && game.whose_move_id() == 1,
+           "failed placements and exchanges leave the hand and bag intact");
+
+    // The full standard bag contains exactly one Ф.
+    Game full([](const std::u32string &) { return true; }, Prices(3, {0}), 131);
+    full.set_players({1, 2});
+    Expect(full.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ф', U'Ф'}) ==
+               "Tiles not in hand",
+           "one tile cannot supply two copies of a letter");
+    Expect(full.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ф', U'А'}).empty() &&
+               full.SubmitWord() == 11,
+           "valid placement still works after rejection");
+    full.Pass();
+    Expect(full.TryPlaceTiles({{2, 0}}, {U'Ф'}) == "Tiles not in hand",
+           "a committed tile is no longer available");
 }
 
 void TestInvalidMoves() {
@@ -118,18 +230,18 @@ void TestScoreOverflow() {
                                   std::vector<char32_t>(count, U'А'));
     };
     // 19 * 3^19 overflows the score, 3^20 overflows the multiplier itself.
-    Expect(place(0, 19) == "Score too high", "word score overflow");
-    Expect(place(0, 20) == "Score too high", "word multiplier overflow");
+    Expect(place(16, 19) == "Score too high", "word score overflow");
+    Expect(place(16, 20) == "Score too high", "word multiplier overflow");
 
     constexpr int factor = 43'046'721; // 3^16
-    for (int start : {48, 32}) {
+    for (int start : {32, 16}) {
         Expect(place(start, 16).empty() &&
-                   game.SubmitWord() == (64 - start) * factor,
+                   game.SubmitWord() == (48 - start) * factor,
                "allow a large score within range");
         game.Pass();
     }
     // The third word fits on its own but would overflow the player's score.
-    Expect(place(16, 16) == "Score too high" && game.SubmitWord() == -1 &&
+    Expect(place(0, 16) == "Score too high" && game.SubmitWord() == -1 &&
                game.get_game_state().playersState[0].score == 48 * factor,
            "cumulative score overflow");
 }
@@ -138,7 +250,10 @@ void TestScoreOverflow() {
 
 int main() try {
     TestBonusesAndCrossings();
+    TestOpeningWord();
     TestVerticalEdge();
+    TestConnectedPlacement();
+    TestHandValidation();
     TestInvalidMoves();
     TestScoreOverflow();
 } catch (const std::exception &error) {

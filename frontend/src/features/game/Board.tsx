@@ -1,4 +1,4 @@
-import { DEFAULT_SIZE, bonuses, tileInfo } from '../../shared/field'
+import { DEFAULT_SIZE, bonuses, openingCells, tileInfo } from '../../shared/field'
 import { FieldGrid } from '../../shared/FieldGrid'
 import field from '../../shared/field.module.css'
 import type { Placement } from './gameReducer'
@@ -22,7 +22,8 @@ export function Board({ prices = placeholder, letters, draft, enabled, onCell }:
     if (pending) return { letter: pending.letter, pending: true }
   }
 
-  return <FieldGrid label="Игровое поле" prices={prices} enabled={enabled} onCell={onCell} tileAt={tileAt} />
+  return <FieldGrid label="Игровое поле" prices={prices} enabled={enabled} onCell={onCell}
+    tileAt={tileAt} opening={letters && openingCells(letters)} />
 }
 
 export function BonusLegend() {

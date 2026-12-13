@@ -44,3 +44,18 @@ export const fieldSchema = z.object({
 }).refine(({ prices, width, height }) => matchesField(prices, width, height))
 
 export type Field = z.infer<typeof fieldSchema>
+
+// FieldGrid numbers cells row by row. Once a center cell is occupied,
+// the opening word has been submitted and all markers can disappear.
+export function openingCells(letters: string[][]) {
+  const width = letters.length
+  const height = letters[0].length
+  const cells = new Set<number>()
+  for (let y = Math.floor((height - 1) / 2); y <= height / 2; y++) {
+    for (let x = Math.floor((width - 1) / 2); x <= width / 2; x++) {
+      if (letters[x][y] !== ' ') return undefined
+      cells.add(y * width + x)
+    }
+  }
+  return cells
+}
