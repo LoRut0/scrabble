@@ -126,7 +126,6 @@ std::string ScrabbleGame::TilesCheck_() {
 
     auto new_board = state_.board_letters;
 
-    // TODO: to redo from here see todo in declaration
     bool horizontal = true;
     bool vertical = true;
     const std::vector<int> &first = coordinates[0];
@@ -139,7 +138,6 @@ std::string ScrabbleGame::TilesCheck_() {
 
     if (!vertical && !horizontal)
         return "Tiles are not in line";
-    // to here
 
     for (size_t i = 0; i < coordinates.size(); i++) {
         const auto &tile_coords = coordinates[i];
@@ -150,8 +148,21 @@ std::string ScrabbleGame::TilesCheck_() {
         new_board[tile_coords[0]][tile_coords[1]] = tiles[i];
     }
 
-    std::vector<std::u32string> words =
+    // GetNewWords_ reads the main word through the first new tile. All
+    // remaining tiles must belong to that same run, even in arbitrary order.
+    const int axis = horizontal ? 0 : 1;
+    const auto [start, end] = std::minmax_element(
+        coordinates.begin(), coordinates.end(),
+        [axis](const auto &a, const auto &b) { return a[axis] < b[axis]; });
+    for (int i = (*start)[axis]; i <= (*end)[axis]; ++i) {
+        if (!(horizontal ? new_board[i][first[1]] : new_board[first[0]][i]))
+            return "Tiles have gaps";
+    }
+
+    const auto words =
         GetNewWords_(new_board, coordinates, horizontal);
+    if (words.empty())
+        return "No word formed";
 
     int score = 0;
     for (const auto &word : words) {

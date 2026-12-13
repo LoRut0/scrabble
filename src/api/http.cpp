@@ -6,10 +6,13 @@
 #include <sodium.h>
 #include <stdexcept>
 #include <string>
+#include <userver/components/component_config.hpp>
+#include <userver/components/component_context.hpp>
 #include <userver/crypto/base64.hpp>
 #include <userver/crypto/crypto.hpp>
 #include <userver/crypto/hash.hpp>
 #include <userver/crypto/random.hpp>
+#include <userver/engine/async.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/json/value_builder.hpp>
@@ -21,6 +24,7 @@
 #include <userver/storages/sqlite/options.hpp>
 #include <userver/storages/sqlite/result_set.hpp>
 #include <userver/storages/sqlite/transaction.hpp>
+#include <userver/yaml_config/merge_schemas.hpp>
 
 namespace services::general {} // namespace services::general
 
@@ -489,6 +493,18 @@ GameHandler::from_string_GameAction(const std::string &str) const {
         server::handlers::ExternalBody{"invalid gameAction"});
 }
 
+yaml_config::Schema GameHandler::GetStaticConfigSchema() {
+    return yaml_config::MergeSchemas<HttpHandlerBase>(R"(
+type: object
+description: Game lobby and room creation
+additionalProperties: false
+properties:
+    dictionary-path:
+        type: string
+        description: Path to the read-only OpenCorpora SQLite database
+)");
+}
+
 GameHandler::GameHandler(const components::ComponentConfig &config,
                          const components::ComponentContext &context)
     : HttpHandlerBase(config, context),
@@ -496,7 +512,14 @@ GameHandler::GameHandler(const components::ComponentConfig &config,
           context.FindComponent<components::SQLite>("sqlitedb").GetClient()),
       game_storage_client_(
           context.FindComponent<ScrabbleGame::StorageComponent>("game_storage")
-              .GetStorage()) {};
+              .GetStorage()),
+      word_checker_(engine::AsyncNoSpan(
+                        context.GetTaskProcessor("fs-task-processor"),
+                        [path = config["dictionary-path"].As<std::string>()] {
+                            return scrabble::dictionary::WordChecker{
+                                scrabble::dictionary::Dictionary{path}};
+                        })
+                        .Get()) {}
 
 std::string GameHandler::create_game_(server::http::HttpRequest &request,
                                       const int &user_id) const {
@@ -525,9 +548,7 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
     LOG_DEBUG() << "create_game_: after insert field extract, new_game_id="
                 << new_game_id;
 
-    // TODO: game settings
-
-    ScrabbleGame::ScrabbleGame game([](const std::u32string &) { return 1; });
+    ScrabbleGame::ScrabbleGame game(word_checker_);
     auto game_room =
         std::make_shared<ScrabbleGame::GameRoom>(new_game_id, std::move(game));
     LOG_DEBUG() << "create_game_: before attach_session";

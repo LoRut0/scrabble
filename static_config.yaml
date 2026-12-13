@@ -40,7 +40,7 @@ components_manager:
       task_processor: main-task-processor # Run it on CPU bound task processor
 
     http-game_handler:
-      # Finally! Websocket handler.
+      dictionary-path: /workspace/dictionary/data/dictionary.sqlite3
       path: /game # Registering handlers '/*' find files.
       method: GET,POST # Handle only GET requests.
       task_processor: main-task-processor # Run it on CPU bound task processor

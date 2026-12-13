@@ -15,6 +15,7 @@ find_package(
     REQUIRED
 )
 find_package(sodium REQUIRED)
+add_subdirectory(dictionary)
 
 add_executable(${PROJECT_NAME}
     main.cpp
@@ -28,6 +29,7 @@ add_executable(${PROJECT_NAME}
     session/PlayerSession.cpp
 )
 target_link_libraries(${PROJECT_NAME}
+    scrabble_dictionary
     userver::core
     userver::sqlite
     sodium

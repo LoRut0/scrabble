@@ -26,7 +26,7 @@
 | WebSocket, авторизация соединения, чтение и отправка кадров | [websocket.cpp](/Users/lorut0/git/scrabble/src/api/websocket.cpp), [useGameSocket](/Users/lorut0/git/scrabble/frontend/src/features/game/useGameSocket.ts), [протокол](/Users/lorut0/git/scrabble/frontend/src/features/game/protocol.ts) |
 | Комнаты, состав игроков, очереди сообщений | [GameStorage.cpp](/Users/lorut0/git/scrabble/src/session/GameStorage.cpp), [GameRoom.cpp](/Users/lorut0/git/scrabble/src/session/GameRoom.cpp), [PlayerSession.cpp](/Users/lorut0/git/scrabble/src/session/PlayerSession.cpp) |
 | Правила, поле, фишки и очки | [ScrabbleGame.hpp](/Users/lorut0/git/scrabble/src/game/ScrabbleGame.hpp), [ScrabbleGame.cpp](/Users/lorut0/git/scrabble/src/game/ScrabbleGame.cpp) |
-| Автономный словарь OpenCorpora | [импорт и проверка](/Users/lorut0/git/scrabble/dictionary/README.md), [импортёр](/Users/lorut0/git/scrabble/dictionary/import_opencorpora.py), [схема](/Users/lorut0/git/scrabble/sqlite/dictionary.sql), [C++ API](/Users/lorut0/git/scrabble/src/dictionary/Dictionary.hpp) |
+| Словарь OpenCorpora | [импорт и проверка](/Users/lorut0/git/scrabble/dictionary/README.md), [импортёр](/Users/lorut0/git/scrabble/dictionary/import_opencorpora.py), [схема](/Users/lorut0/git/scrabble/sqlite/dictionary.sql), [C++ API](/Users/lorut0/git/scrabble/src/dictionary/Dictionary.hpp) |
 | Страницы и оформление | [React Router](/Users/lorut0/git/scrabble/frontend/src/app/App.tsx), [страницы и CSS Modules](/Users/lorut0/git/scrabble/frontend/src/pages), [игровая комната](/Users/lorut0/git/scrabble/frontend/src/pages/GameRoomPage.tsx), [состояние хода](/Users/lorut0/git/scrabble/frontend/src/features/game/gameReducer.ts) |
 | Сборка, сеть и данные | [compose.yaml](/Users/lorut0/git/scrabble/compose.yaml), [Dockerfile](/Users/lorut0/git/scrabble/docker/Dockerfile), [nginx.conf](/Users/lorut0/git/scrabble/docker/nginx.conf), [инициализация SQLite](/Users/lorut0/git/scrabble/docker/sql_create_table.sh) |
 
@@ -83,11 +83,11 @@ SCRABBLE_PORT=18080 docker compose -p scrabble-check down
 чтобы разделить `localStorage`. Зарегистрируй два аккаунта. Первый игрок создаёт
 комнату и нажимает «Войти». Второй обновляет список и входит в неё.
 Нажми «Начать игру», проверь поле 15×15 и по 7 фишек. Сделай по пасу от каждого
-игрока, размести две буквы и подтверди ход. Сверь поле, очки и очередь хода в обоих окнах.
+игрока. Проверь отказ для несловарной пары, затем составь допустимое слово
+и подтверди ход. Сверь поле, очки и очередь хода в обоих окнах.
 
 - Сейчас для старта нужны два игрока. Выход или обновление страницы одним игроком закрывает комнату для обоих. Переподключение к партии не реализовано.
-- [Проверка слов](/Users/lorut0/git/scrabble/src/api/http.cpp:511) пока принимает любое слово. Словарь к партии не подключён.
-- Библиотека `scrabble_dictionary` собирается отдельно. Данные в [каталоге словаря](/Users/lorut0/git/scrabble/dictionary/data) исключены из Git. Для будущей интеграции загружай один `Dictionary` на версию словаря и передавай `WordChecker` с правилами комнаты в конструктор игры.
+- Docker импортирует OpenCorpora при сборке, данные в [каталоге словаря](/Users/lorut0/git/scrabble/dictionary/data) исключены из Git. `GameHandler` загружает словарь при старте из `dictionary-path`. Все комнаты используют общий кэш и стандартный `WordChecker`.
 
 ## Контекст для следующей сессии
 

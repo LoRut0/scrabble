@@ -8,6 +8,26 @@ const hand = (page: Page) => page.getByRole('group', { name: 'Ваши фишк�
 const cell = (page: Page, x: number, y: number) => page.locator(`[data-x="${x}"][data-y="${y}"]`)
 const score = (page: Page) => page.getByText('Очки за текущий ход').locator('strong')
 
+async function openingTiles(host: Page, guest: Page) {
+  // Use real tiles from the random rack. No pair of the consonants below
+  // forms a playable two-letter word in the default OpenCorpora snapshot.
+  const words = new Set('АД АЙ АХ БЫ ВО ВЫ ДА ДО ЕЙ ЕЛ ЖЕ ЗА ИЗ ИЛ ИМ ИХ КО ЛИ МЫ НА НЕ НИ НО НУ ОБ ОЙ ОН ОТ ОХ ПО СО ТЫ ТО УЖ УМ УС ЯД ЯК'.split(' '))
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const tiles = (await hand(host).allTextContents()).map((letter, index) => ({ letter, index }))
+    const invalid = tiles.filter(tile => 'БВДЖЗЛНПРСТФЦЧШЩ'.includes(tile.letter))
+    for (const first of tiles) {
+      const second = tiles.find(tile => tile.index !== first.index && words.has(first.letter + tile.letter))
+      if (second && invalid.length >= 2) return { valid: [first, second], invalid }
+    }
+    await button(host, 'Поменять фишки').click()
+    for (const tile of tiles) await hand(host).nth(tile.index).click()
+    await button(host, 'Подтвердить обмен (7)').click()
+    await button(guest, 'Пас').click()
+    await expect(button(host, 'Пас')).toBeEnabled()
+  }
+  throw new Error('Не удалось подобрать допустимую и недопустимую пару фишек')
+}
+
 async function capture(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -150,15 +170,14 @@ test('партия вдвоём с отдельными сессиями на д
   await button(host, 'Пас').click()
   await button(guest, 'Пас').click()
   await expect(button(host, 'Пас')).toBeEnabled()
-  const tiles = (await hand(host).allTextContents()).map((letter, index) => ({ letter, index }))
-    .filter(tile => tile.letter !== '*')
+  const { valid: tiles, invalid } = await openingTiles(host, guest)
   const first = hand(host).nth(tiles[0].index)
   const second = hand(host).nth(tiles[1].index)
 
   await first.click()
   await cell(host, 7, 7).click()
-  await expect(score(host)).toHaveText('0')
-  await expect(button(host, 'Отправить слово')).toBeEnabled()
+  await expect(host.getByRole('alert')).toContainText('Добавьте букву')
+  await expect(button(host, 'Отправить слово')).toBeDisabled()
   await cell(host, 7, 7).click()
   await expect(first).toBeEnabled()
   await expect(button(host, 'Отправить слово')).toBeDisabled()
@@ -171,6 +190,21 @@ test('партия вдвоём с отдельными сессиями на д
   await expect(button(host, 'Отправить слово')).toBeDisabled()
   await button(host, 'Сбросить ход').click()
   await expect(host.locator('[data-state=pending]')).toHaveCount(0)
+
+  await hand(host).nth(invalid[0].index).click()
+  await cell(host, 7, 7).click()
+  await hand(host).nth(invalid[1].index).click()
+  await cell(host, 9, 7).click()
+  await expect(host.getByRole('alert')).toContainText('промежутки')
+  await cell(host, 9, 7).click()
+  await hand(host).nth(invalid[1].index).click()
+  await cell(host, 8, 7).click()
+  await expect(host.getByRole('alert')).toContainText('Словарь не допускает')
+  await expect(button(host, 'Отправить слово')).toBeDisabled()
+  await expect(host.locator('[data-state=pending]')).toHaveCount(2)
+  await expect(cell(guest, 7, 7)).toHaveText('')
+  await expect(button(guest, 'Пас')).toBeDisabled()
+  await button(host, 'Сбросить ход').click()
 
   await first.click()
   await cell(host, 7, 7).click()

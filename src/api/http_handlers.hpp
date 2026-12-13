@@ -17,6 +17,7 @@
 
 #include <userver/logging/log.hpp>
 
+#include "dictionary/Dictionary.hpp"
 #include "session/GameStorage.hpp"
 
 using namespace userver;
@@ -126,6 +127,7 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
 
     GameHandler(const components::ComponentConfig &config,
                 const components::ComponentContext &context);
+    static yaml_config::Schema GetStaticConfigSchema();
 
     std::string HandleRequest(server::http::HttpRequest &request,
                               server::request::RequestContext &) const override;
@@ -191,6 +193,7 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
     storages::sqlite::ClientPtr sqlite_client_;
 
     std::shared_ptr<ScrabbleGame::StorageClient> game_storage_client_;
+    const scrabble::dictionary::WordChecker word_checker_;
 };
 
 } // namespace services::http

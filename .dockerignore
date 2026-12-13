@@ -4,4 +4,7 @@ src/test/
 src/.build/
 !static_config.yaml
 !sqlite/users_1.sql
+!sqlite/dictionary.sql
+!dictionary/import_opencorpora.py
+!dictionary/data/dict.opcorpora.xml.bz2
 !docker/sql_create_table.sh
