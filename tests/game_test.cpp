@@ -1,5 +1,6 @@
 #include "game/ScrabbleGame.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -7,6 +8,7 @@
 namespace {
 
 using Game = ScrabbleGame::ScrabbleGame;
+using ScrabbleGame::JokerScoring;
 using ScrabbleGame::Prices;
 using Coordinates = std::vector<std::vector<int>>;
 
@@ -21,7 +23,7 @@ void TestBonusesAndCrossings() {
     Game game([](const std::u32string &word) {
         return word == U"ФОТО" || word == U"АТ" || word == U"ТА" ||
                word == U"ОН" || word == U"ТО" || word == U"ДОН" || word == U"ОД";
-    }, prices, 131);
+    }, {prices, 131});
     game.set_players({1, 2});
     const auto &state = game.get_game_state();
     Expect(game.TryPlaceTiles({{3, 0}, {0, 0}, {2, 0}, {1, 0}},
@@ -58,10 +60,59 @@ void TestBonusesAndCrossings() {
 Game UniformGame(Prices prices, int rack = 7) {
     auto tiles = defaultTiles;
     tiles.fill(U'А');
-    Game game([](const std::u32string &) { return true; }, std::move(prices),
-              rack, 2, 128, 0, tiles);
+    Game game([](const std::u32string &) { return true; },
+              {std::move(prices), rack}, 128, 0, tiles);
     game.set_players({1, 2});
     return game;
+}
+
+void TestPlayerCount() {
+    auto accept = [](const std::u32string &) { return true; };
+    Expect(Game(accept).get_players_max() == 2, "default to two players");
+    Game game(accept, {.hand_size = 21, .player_count = 6});
+    Expect(game.get_players_max() == 6, "use the configured room capacity");
+    game.set_players({11, 12, 13, 14, 15, 16});
+    for (int id = 11; id <= 16; ++id) {
+        Expect(game.whose_move_id() == id && game.get_player_hand(id).size() == 21,
+               "deal full hands and visit each seat in order");
+        game.Pass();
+    }
+    Expect(game.whose_move_id() == 11 && game.get_game_state().bag.size() == 5,
+           "return to the host after all six turns");
+}
+
+void TestHandRefill() {
+    auto small = UniformGame(Prices(2, {0}), 2);
+    const auto &small_state = small.get_game_state();
+    Expect(small.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}).empty() &&
+               small.SubmitWord() == 2 &&
+               small_state.playersState[0].hand.size() == 2 &&
+               small_state.bag.size() == 122,
+           "refill to the chosen hand size after playing the entire hand");
+
+    Game game([](const std::u32string &) { return true; }, {Prices(2, {0}), 65});
+    game.set_players({1, 2});
+    const auto &state = game.get_game_state();
+    const auto &first = state.playersState[0].hand;
+    const auto &second = state.playersState[1].hand;
+    Expect(first.size() == 65 && second.size() == 65 && state.bag.size() == 1,
+           "deal equally from the standard bag");
+    const auto inventory = [&] {
+        auto tiles = state.bag;
+        tiles.insert(tiles.end(), first.begin(), first.end());
+        tiles.insert(tiles.end(), second.begin(), second.end());
+        std::ranges::sort(tiles);
+        return tiles;
+    };
+    const auto before = inventory();
+    Expect(game.Change(1, first) && first.size() == 65 &&
+               state.bag.size() == 1 && inventory() == before,
+           "exchange more tiles than were left in the bag without losing any");
+    auto letter = [](char32_t tile) { return tile == U'*' ? U'А' : tile; };
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}},
+                              {letter(second[0]), letter(second[1])}).empty() &&
+               game.SubmitWord() >= 0 && second.size() == 64 && state.bag.empty(),
+           "take only the last available tile when refilling");
 }
 
 void TestOpeningWord() {
@@ -181,8 +232,9 @@ void TestHandValidation() {
                state.bag == bag && game.whose_move_id() == 1,
            "failed placements and exchanges leave the hand and bag intact");
 
-    // The full standard bag contains exactly one Ф.
-    Game full([](const std::u32string &) { return true; }, Prices(3, {0}), 131);
+    // Deal all 128 letters without jokers, including exactly one Ф.
+    Game full([](const std::u32string &) { return true; },
+              {Prices(3, {0}), 128}, 128, 0);
     full.set_players({1, 2});
     Expect(full.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ф', U'Ф'}) ==
                "Tiles not in hand",
@@ -193,6 +245,73 @@ void TestHandValidation() {
     full.Pass();
     Expect(full.TryPlaceTiles({{2, 0}}, {U'Ф'}) == "Tiles not in hand",
            "a committed tile is no longer available");
+}
+
+void TestJokerMatching() {
+    // One Ф and one joker. Deal the entire bag to make the hand deterministic.
+    Game game([](const std::u32string &) { return true; },
+              {Prices{{0}, {2}, {0}}, 129}, 129, 1);
+    game.set_players({1, 2});
+    const auto &state = game.get_game_state();
+    const auto before = state.playersState[0].hand;
+    Expect(!game.Change(1, {U'Ф', U'Ф'}), "exchanges require exact tiles");
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ф', U'Ф'}).empty() &&
+               game.get_pending_score() == 40,
+           "by default an automatic joker scores Ф on triple letter");
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}, {2, 0}}, {U'Ф', U'Ф', U'Ф'}) ==
+               "Tiles not in hand" && game.SubmitWord() == -1,
+           "a joker cannot be spent twice or leave a stale valid preview");
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}, {0, 1}) ==
+               "Tiles not in hand", "explicit jokers must be in hand");
+    for (const auto &indices : std::vector<std::vector<int>>{{-1}, {2}, {1, 1}}) {
+        Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}, indices) ==
+                   "Invalid joker index", "validate joker positions");
+    }
+    for (const auto invalid : {U'*', U' ', U'X'}) {
+        Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', invalid}) ==
+                   "Invalid tile letter", "a joker requires a Russian letter");
+    }
+    Expect(state.playersState[0].hand == before, "previews never consume tiles");
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ф', U'Ф'}).empty() &&
+               game.SubmitWord() == 40 && !state.board_letters[0][0]->joker &&
+               state.board_letters[1][0]->joker,
+           "commit the same joker assignment as the preview");
+    const auto &after = state.playersState[0].hand;
+    Expect(after.size() == 127 && std::ranges::count(after, U'*') == 0 &&
+               std::ranges::count(after, U'Ф') == 0,
+           "remove the physical joker and the exact tile");
+}
+
+void TestJokerScoring(JokerScoring mode, int opening, int crossing, int blanks_score) {
+    Game game([](const std::u32string &word) {
+        return word == U"КОТ" || word == U"ОН";
+    }, {Prices{{0, 0}, {3, 0}, {0, 0}}, 131, mode});
+    game.set_players({1, 2});
+    const auto &state = game.get_game_state();
+    const auto &hand = state.playersState[0].hand;
+    const auto available = std::ranges::count(hand, U'О');
+    const Coordinates cells{{1, 0}, {0, 0}, {2, 0}};
+    Expect(game.TryPlaceTiles(Coordinates(cells), {U'Ы', U'К', U'Т'}, {0}) ==
+               "Word does not exist", "check the assigned letter in the dictionary");
+    Expect(game.TryPlaceTiles(Coordinates(cells), {U'О', U'К', U'Т'}, {0}).empty() &&
+               game.get_pending_score() == opening && game.SubmitWord() == opening,
+           "an explicit joker activates the word bonus even with a real О in hand");
+    Expect(std::ranges::count(hand, U'О') == available &&
+               std::ranges::count(hand, U'*') == 2,
+           "an explicit joker preserves the matching regular tile");
+    game.Pass();
+    Expect(game.TryPlaceTiles({{1, 1}}, {U'Н'}).empty() &&
+               game.SubmitWord() == crossing &&
+               state.playersState[0].score == opening + crossing,
+           "a crossing reuses the joker's value without reusing the word bonus");
+
+    Game blanks([](const std::u32string &word) { return word == U"ЁЖ"; },
+                {Prices{{2}, {0}}, 2, mode}, 2, 2);
+    blanks.set_players({1, 2});
+    Expect(blanks.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ё', U'Ж'}).empty() &&
+               blanks.get_pending_score() == blanks_score &&
+               blanks.SubmitWord() == blanks_score && blanks.whose_move_id() == 2,
+           "an all-joker word scores triple Ё plus Ж or zero and ends the turn");
 }
 
 void TestInvalidMoves() {
@@ -250,10 +369,15 @@ void TestScoreOverflow() {
 
 int main() try {
     TestBonusesAndCrossings();
+    TestPlayerCount();
+    TestHandRefill();
     TestOpeningWord();
     TestVerticalEdge();
     TestConnectedPlacement();
     TestHandValidation();
+    TestJokerMatching();
+    TestJokerScoring(JokerScoring::Letter, 10, 2, 8);
+    TestJokerScoring(JokerScoring::Zero, 8, 1, 0);
     TestInvalidMoves();
     TestScoreOverflow();
 } catch (const std::exception &error) {

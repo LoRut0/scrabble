@@ -21,13 +21,21 @@ class GameRoom {
     GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game);
 
     u_int64_t game_id() const;
-    // Field dimensions are fixed for the lifetime of a room.
+    // These settings are fixed for the lifetime of a room.
     int width() const { return game_.width(); }
     int height() const { return game_.height(); }
+    int player_count() const { return game_.get_players_max(); }
+    int hand_size() const {
+        return static_cast<int>(game_.get_game_state().TILES_MAX_IN_HAND);
+    }
+    int joker_scoring() const {
+        return static_cast<int>(game_.get_game_state().joker_scoring);
+    }
 
     // Only the first join by a new player needs a database record.
     bool join(const RoomPlayer &player, const std::function<void()> &record_join);
-    bool start(int user_id);
+    enum class StartResult { ok, not_host, not_ready };
+    StartResult start(int user_id);
     bool close_if_host(int user_id);
 
     // Reconnecting replaces the player's socket without changing membership.
@@ -45,6 +53,7 @@ class GameRoom {
     std::map<int, std::shared_ptr<PlayerSession>> sessions_; // Live sockets only.
     userver::engine::Mutex mutex_;
 
+    bool is_host(int user_id) const { return players_.front().id == user_id; }
     bool has_player(int user_id) const;
 
     enum class PlayerAction { place, change, pass, submit, end, state };

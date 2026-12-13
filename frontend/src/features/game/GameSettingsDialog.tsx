@@ -5,6 +5,7 @@ import {
   type GameSettings, type ProfileAction, type ProfileList,
 } from '../../shared/api'
 import { FieldGrid } from '../../shared/FieldGrid'
+import { jokerScoringLabels } from '../../shared/field'
 import ui from '../../shared/ui.module.css'
 import { FieldEditor } from './FieldEditor'
 import styles from './GameSettingsDialog.module.css'
@@ -41,19 +42,19 @@ function ProfileEditor({ initial, isNew, token, busy, error, onSave, onCancel }:
           disabled={busy} placeholder="Например, Большое поле" aria-invalid={!!name && !valid} />
       </label>
       {name && !valid && <p role="alert" className={ui.error}>{messageFor('Invalid profile name')}</p>}
-      {isNew && <p className={styles.hint}>За основу взято поле профиля «{initial.name}».</p>}
+      {isNew && <p className={styles.hint}>За основу взяты настройки профиля «{initial.name}».</p>}
       <FieldEditor initial={initial} token={token} busy={busy}>
-        {(field, changed) => (
+        {(rules, changes) => (
           <>
             {error && <p role="alert" className={ui.error}>{error}</p>}
             <div className={styles.actions}>
               <button className={ui.secondary} disabled={busy} onClick={onCancel}>Отмена</button>
-              <button className={ui.primary} disabled={busy || !field || !valid}
+              <button className={ui.primary} disabled={busy || !rules || !valid}
                 onClick={() => {
-                  if (!field) return
+                  if (!rules) return
                   const edit = { action: 'save-profile', name: trimmed } as const
-                  if (isNew) onSave({ ...edit, ...field })
-                  else onSave({ ...edit, profile_id: initial.profile_id, ...(changed ? field : {}) })
+                  if (isNew) onSave({ ...edit, ...rules })
+                  else onSave({ ...edit, profile_id: initial.profile_id, ...changes })
                 }}>
                 Сохранить профиль
               </button>
@@ -168,15 +169,15 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
           </div>
           {creating ? (
             <>
-              <p className={styles.hint}>Изменения поля применятся только к этой партии.</p>
+              <p className={styles.hint}>Изменения применятся только к этой партии.</p>
               <FieldEditor key={selected.profile_id} initial={selected} token={token} busy={busy}>
-                {(field, changed) => (
+                {(rules, changes) => (
                   <>
                     {error && <p role="alert" className={ui.error}>{error}</p>}
                     <div className={styles.actions}>
                       <button className={ui.secondary} onClick={onCancel} disabled={busy}>Отмена</button>
-                      <button className={ui.primary} disabled={busy || !field}
-                        onClick={() => field && onCreate(changed ? field : { profile_id: selected.profile_id })}>
+                      <button className={ui.primary} disabled={busy || !rules}
+                        onClick={() => rules && onCreate(changes ? rules : { profile_id: selected.profile_id })}>
                         Создать с этим полем
                       </button>
                     </div>
@@ -190,6 +191,9 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
               <div className={styles.preview}>
                 <FieldGrid key={selected.profile_id} label="Поле профиля" prices={selected.prices}
                   enabled={false} onCell={() => {}} />
+                <p className={styles.rule}>Количество игроков · {selected.player_count}</p>
+                <p className={styles.rule}>Фишек на руке · {selected.hand_size}</p>
+                <p className={styles.rule}>Очки за джокера · {jokerScoringLabels[selected.joker_scoring]}</p>
               </div>
               {profileError && <p role="alert" className={ui.error}>{profileError}</p>}
               <div className={styles.summary}>

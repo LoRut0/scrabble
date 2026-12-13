@@ -1,13 +1,19 @@
 import { z } from 'zod'
-import { fieldSchema, MAX_SIZE, type Field } from './field'
+import {
+  fieldSchema, fitsBag, handSizeSchema, jokerScoringSchema, MAX_HAND_SIZE, MAX_SIZE, MIN_HAND_SIZE,
+  playerCountSchema, rulesSchema, type GameRules,
+} from './field'
 
 const room = z.object({
   game_id: z.int().positive(),
   host_user_name: z.string(),
   num_of_users: z.int().nonnegative(),
+  player_count: playerCountSchema,
   width: fieldSchema.shape.width.optional(),
   height: fieldSchema.shape.height.optional(),
-})
+  hand_size: handSizeSchema,
+  joker_scoring: jokerScoringSchema,
+}).refine(fitsBag)
 const roomList = z.union([
   z.object({ game_info_list: z.array(room) }),
   z.object({ game_unfo_list: z.array(room) }),
@@ -18,7 +24,7 @@ export type Session = { token: string; nick: string }
 export const MAX_PROFILES = 10
 export const PROFILE_NAME_LIMIT = 40
 const profileId = z.int().nonnegative()
-const profile = fieldSchema.safeExtend({ profile_id: profileId, name: z.string().min(1) })
+const profile = rulesSchema.safeExtend({ profile_id: profileId, name: z.string().min(1) })
 const profileList = z.object({
   profiles: z.array(profile).min(1).max(MAX_PROFILES + 1),
   favorite_profile_id: profileId,
@@ -30,8 +36,7 @@ const profileList = z.object({
 })
 export type ProfileList = z.infer<typeof profileList>
 export type ProfileAction =
-  | ({ action: 'save-profile'; profile_id?: number; name: string } & Field)
-  | { action: 'save-profile'; profile_id: number; name: string }
+  | ({ action: 'save-profile'; profile_id?: number; name: string } & Partial<GameRules>)
   | { action: 'favorite-profile' | 'delete-profile'; profile_id: number }
 
 export const gameId = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().positive())
@@ -43,18 +48,22 @@ const messages: Record<string, string> = {
   UserNotExists: 'Неверный логин или пароль.',
   PasswdIncorrect: 'Неверный логин или пароль.',
   'invalid token from user': 'Сессия истекла. Выйдите из аккаунта и войдите снова.',
-  'User is not host': 'Завершить игру может только создатель.',
+  'User is not host': 'Начать или завершить игру может только создатель комнаты.',
   'Game is no longer available': 'Комната уже закрыта. Обновите список игр.',
   'Game is full': 'Все места в этой игре заняты.',
-  'Game is not ready to start': 'Чтобы начать игру, дождитесь второго игрока.',
+  'Game is not ready to start': 'Чтобы начать игру, дождитесь всех игроков.',
+  'Invalid player count': 'Выберите от 2 до 6 игроков.',
+  'Not enough tiles for all players': 'Фишек на всех не хватит. Уменьшите размер руки или число игроков.',
   'Invalid field dimensions': `Ширина и высота должны быть целыми числами от 1 до ${MAX_SIZE}.`,
+  'Invalid hand size': `Укажите целое число фишек от ${MIN_HAND_SIZE} до ${MAX_HAND_SIZE}.`,
+  'Invalid joker scoring': 'Выберите, сколько очков даёт джокер.',
   'Invalid prices': 'Проверьте размер матрицы бонусов и коды клеток от 0 до 4.',
   'Invalid profile name': `Укажите название от 1 до ${PROFILE_NAME_LIMIT} символов без управляющих знаков. Название Default занято.`,
   'Invalid profile id': 'Выберите профиль игры из списка.',
   'Profile not found': 'Профиль больше недоступен. Откройте настройки заново.',
   'Profile limit reached': `Можно сохранить до ${MAX_PROFILES} своих профилей. Для нового профиля удалите один из старых.`,
   'Default profile is read-only': 'Профиль Default нельзя изменить или удалить.',
-  'Conflicting field settings': 'Выберите профиль игры или передайте настройки поля отдельно.',
+  'Conflicting field settings': 'Выберите профиль игры или передайте настройки отдельно.',
   'Profile name already exists': 'У вас уже есть профиль с таким названием.',
   'Not your move': 'Сейчас ход соперника.',
   'Game has not started': 'Игра ещё не началась.',
@@ -63,6 +72,8 @@ const messages: Record<string, string> = {
   'First word must cover the center': 'Поставьте хотя бы одну фишку первого слова в центр поля. Центральные клетки отмечены пунктиром.',
   'Tiles are not connected': 'Хотя бы одна новая фишка должна касаться стороной фишки на поле.',
   'Tiles not in hand': 'В руке не хватает фишек для этого хода.',
+  'Invalid tile letter': 'Выберите русскую букву для джокера.',
+  'Invalid joker index': 'Проверьте положение джокера.',
   'No word formed': 'Добавьте букву, чтобы получилось слово.',
   'Word does not exist': 'Словарь не допускает такое слово.',
   'Invalid placement': 'Проверьте расположение фишек.',
@@ -125,8 +136,8 @@ export async function gameProfiles(token: string, request: ProfileAction | { act
 }
 
 export type GameSettings =
-  | { profile_id: number; width?: never; height?: never; prices?: never }
-  | (Partial<Field> & { profile_id?: never })
+  | ({ profile_id: number } & Partial<Record<keyof GameRules, never>>)
+  | (Partial<GameRules> & { profile_id?: never })
 
 export type RoomAction =
   | ({ action: 'create' } & GameSettings)

@@ -6,6 +6,7 @@
 #include <limits>
 #include <locale>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <userver/components/component_base.hpp>
@@ -22,25 +23,20 @@ bool IsMiddleIndex(int index, int length) {
     return index == (length - 1) / 2 || index == length / 2;
 }
 
-// Work on a copy so a repeated letter needs a distinct tile and a failed
-// request never consumes part of the hand.
-std::optional<std::vector<char32_t>>
-HandWithout(std::vector<char32_t> hand, const std::vector<char32_t> &tiles) {
-    if (tiles.size() > hand.size())
-        return std::nullopt;
-    for (const auto tile : tiles) {
-        const auto it = std::ranges::find(hand, tile);
-        if (it == hand.end())
-            return std::nullopt;
-        hand.erase(it);
-    }
-    return hand;
+// Callers work on a copy so a failed placement or exchange spends no tiles.
+bool TakeTile(std::vector<char32_t> &hand, char32_t letter) {
+    const auto it = std::ranges::find(hand, letter);
+    if (it == hand.end())
+        return false;
+    hand.erase(it);
+    return true;
 }
 
 int LetterPoints(char32_t letter) {
     switch (letter) {
     case U'А':
     case U'Е':
+    case U'Ё':
     case U'И':
     case U'Н':
     case U'О':
@@ -83,67 +79,38 @@ int LetterPoints(char32_t letter) {
 
 } // namespace
 
-Randomizer::Randomizer(const int &bag_size, const int &jokers_num)
-    : bag_size(bag_size), jokers_num(jokers_num), current_max(bag_size) {
-    std::random_device rand_device;
-    mt_random.seed(rand_device());
-}
-
-int Randomizer::random_tile() {
-    std::uniform_int_distribution distribution(0, bag_size - 1);
-    return distribution(mt_random);
-}
-
-int Randomizer::random_tile_wo_jokers() {
-    std::uniform_int_distribution distribution(0, bag_size - 1 - jokers_num);
-    return distribution(mt_random);
-}
-
-int Randomizer::decrement_random_tile() {
-    if (current_max <= 0)
-        return -1;
-    current_max--;
-    std::uniform_int_distribution distribution(0, current_max);
-    return distribution(mt_random);
-}
-
 ScrabbleGame::ScrabbleGame(
-    std::function<bool(const std::u32string &word)> word_checker, Prices prices,
-    const int &tiles_max, const int &players_num, const int &bag_size,
+    std::function<bool(const std::u32string &word)> word_checker,
+    GameSettings settings, const int &bag_size,
     const int &jokers_num, const std::array<char32_t, 128> &default_tiles)
-    : players_max_(players_num),
-      state_(tiles_max, bag_size, jokers_num, default_tiles, std::move(prices)),
+    : players_max_(settings.player_count),
+      state_(std::move(settings), bag_size, jokers_num, default_tiles),
       word_checker(std::move(word_checker)) {}
 
-// TODO: players_num should migrate to GameRoom or not...
-GameState::GameState(const int &tiles_max, const int &bag_size,
+GameState::GameState(GameSettings settings, const int &bag_size,
                      const int &jokers_num,
-                     const std::array<char32_t, 128> &default_tiles,
-                     Prices prices)
-    : TILES_MAX_IN_HAND(tiles_max),
-      board_letters(prices.size(), Letters::value_type(prices.at(0).size())),
-      board_prices(std::move(prices)), randomizer(bag_size, jokers_num) {
+                     const std::array<char32_t, 128> &default_tiles)
+    : TILES_MAX_IN_HAND(settings.hand_size), joker_scoring(settings.joker_scoring),
+      board_letters(settings.prices.size(),
+                    Letters::value_type(settings.prices.at(0).size())),
+      board_prices(std::move(settings.prices)) {
+    if (jokers_num < 0 || jokers_num > bag_size)
+        throw std::invalid_argument("Invalid number of jokers in bag");
     bag.resize(bag_size);
     FillBag_(bag_size, jokers_num, default_tiles);
 }
 
 void GameState::FillBag_(const int &bag_size, const int &jokers_num,
                          const std::array<char32_t, 128> &default_tiles) {
-    if (bag_size == 131 and jokers_num == 3) {
+    const int letters = bag_size - jokers_num;
+    if (letters == static_cast<int>(default_tiles.size())) {
         std::copy(default_tiles.begin(), default_tiles.end(), bag.begin());
-        for (int i = 0; i < jokers_num; ++i) {
-            bag[128 + i] = '*';
-        }
-        return;
+    } else {
+        std::uniform_int_distribution<size_t> pick(0, default_tiles.size() - 1);
+        for (int i = 0; i < letters; ++i)
+            bag[i] = default_tiles[pick(randomizer)];
     }
-
-    for (int i = 0; i < bag_size; ++i) {
-        bag[i] = default_tiles[randomizer.random_tile_wo_jokers()];
-    }
-    for (int i = 0; i < jokers_num; ++i) {
-        bag[bag_size + i] = '*';
-    }
-    return;
+    std::fill(bag.begin() + letters, bag.end(), U'*');
 }
 
 void GameState::FillHand(const int index) {
@@ -159,12 +126,14 @@ void GameState::FillHand(const int index) {
 }
 
 char32_t GameState::DrawTile_() {
-    if (bag.size() == 0)
+    if (bag.empty())
         return 0;
 
-    int rand_int = randomizer.decrement_random_tile();
-    char32_t return_tile = bag[rand_int];
-    bag[rand_int] = bag[bag.size() - 1];
+    // Exchanges put tiles back, so the draw range follows the live bag size.
+    std::uniform_int_distribution<size_t> pick(0, bag.size() - 1);
+    const auto index = pick(randomizer);
+    const char32_t return_tile = bag[index];
+    bag[index] = bag.back();
     bag.pop_back();
 
     return return_tile;
@@ -180,15 +149,15 @@ class ScrabbleGame::BoardPreview {
           line_(horizontal ? first[1] : first[0]),
           pending_(horizontal ? placed.size() : placed.front().size()) {}
 
-    bool Place(int x, int y, char32_t letter) {
+    bool Place(int x, int y, Tile tile) {
         auto &cell = pending_[horizontal_ ? x : y];
         if (placed_[x][y] || cell)
             return false;
-        cell = letter;
+        cell = tile;
         return true;
     }
 
-    std::optional<char32_t> At(int x, int y) const {
+    std::optional<Tile> At(int x, int y) const {
         if (horizontal_ && y == line_ && pending_[x])
             return pending_[x];
         if (!horizontal_ && x == line_ && pending_[y])
@@ -200,7 +169,7 @@ class ScrabbleGame::BoardPreview {
     const Letters &placed_;
     const bool horizontal_;
     const int line_;
-    std::vector<std::optional<char32_t>> pending_;
+    std::vector<std::optional<Tile>> pending_;
 };
 
 std::string ScrabbleGame::TilesCheck_() {
@@ -227,7 +196,7 @@ std::string ScrabbleGame::TilesCheck_() {
     BoardPreview board(placed, horizontal, first);
     for (size_t i = 0; i < coordinates.size(); ++i) {
         const auto &tile = coordinates[i];
-        if (!board.Place(tile[0], tile[1], state_.new_letters[i]))
+        if (!board.Place(tile[0], tile[1], state_.new_tiles[i]))
             return "Coordinates already occupied by another Tile";
     }
 
@@ -310,11 +279,12 @@ std::string ScrabbleGame::ScoreWord_(const BoardPreview &board,
     int multiplier = 1;
     constexpr int max_score = std::numeric_limits<int>::max();
     for (; x < width() && y < height(); x += dx, y += dy) {
-        const auto letter = board.At(x, y);
-        if (!letter)
+        const auto cell = board.At(x, y);
+        if (!cell)
             break;
-        word.push_back(*letter);
-        int points = LetterPoints(*letter);
+        word.push_back(cell->letter);
+        const bool zero_joker = cell->joker && state_.joker_scoring == JokerScoring::Zero;
+        int points = zero_joker ? 0 : LetterPoints(cell->letter);
         // Only a tile added by this move activates its square's bonus.
         const auto bonus = state_.board_letters[x][y]
                                ? Bonus::None
@@ -351,18 +321,44 @@ std::string ScrabbleGame::ScoreWord_(const BoardPreview &board,
 
 std::string
 ScrabbleGame::TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
-                            std::vector<char32_t> &&tiles) {
+                            const std::vector<char32_t> &letters,
+                            const std::vector<int> &joker_indices) {
     ClearPlacement();
 
-    if (coordinates.size() != tiles.size())
+    if (coordinates.size() != letters.size())
         return "Coordinates and tiles count mismatch";
     if (state_.playersState.empty())
         return "Game has not started";
-    if (!HandWithout(state_.playersState[state_.current_player].hand, tiles))
+    auto hand = state_.playersState[state_.current_player].hand;
+    if (letters.size() > hand.size())
         return "Tiles not in hand";
 
+    std::vector<Tile> tiles;
+    tiles.reserve(letters.size());
+    for (const auto letter : letters) {
+        if ((letter < U'А' || letter > U'Я') && letter != U'Ё')
+            return "Invalid tile letter";
+        tiles.push_back({letter});
+    }
+    for (const int index : joker_indices) {
+        if (index < 0 || static_cast<size_t>(index) >= tiles.size() ||
+            tiles[index].joker)
+            return "Invalid joker index";
+        tiles[index].joker = true;
+    }
+
+    // Honor an explicit joker choice even if the player also holds the letter.
+    // For a letters-only request, use a joker only after exact matches run out.
+    for (auto &tile : tiles) {
+        if (!tile.joker && TakeTile(hand, tile.letter))
+            continue;
+        if (!TakeTile(hand, U'*'))
+            return "Tiles not in hand";
+        tile.joker = true;
+    }
+
     state_.new_tiles_coordinates = std::move(coordinates);
-    state_.new_letters = std::move(tiles);
+    state_.new_tiles = std::move(tiles);
 
     return TilesCheck_();
 }
@@ -372,12 +368,14 @@ int ScrabbleGame::SubmitWord() {
         return -1;
 
     auto &player = state_.playersState[state_.current_player];
-    const auto &new_tiles = state_.new_letters;
+    const auto &new_tiles = state_.new_tiles;
     const auto &new_tiles_coordinates = state_.new_tiles_coordinates;
-    auto remaining = HandWithout(player.hand, new_tiles);
-    if (!remaining) {
-        ClearPlacement();
-        return -1;
+    auto remaining = player.hand;
+    for (const auto &tile : new_tiles) {
+        if (!TakeTile(remaining, tile.HandLetter())) {
+            ClearPlacement();
+            return -1;
+        }
     }
 
     for (size_t i = 0; i < new_tiles.size(); ++i) {
@@ -387,7 +385,7 @@ int ScrabbleGame::SubmitWord() {
     }
 
     const int score = state_.score;
-    player.hand = std::move(*remaining);
+    player.hand = std::move(remaining);
     state_.FillHand(state_.current_player);
 
     player.score += score;
@@ -443,8 +441,6 @@ int ScrabbleGame::set_players(std::vector<int64_t> players) {
     return 0;
 }
 
-int ScrabbleGame::get_players_max() { return players_max_; }
-
 int ScrabbleGame::get_pending_score() const { return state_.score; }
 
 bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
@@ -454,12 +450,14 @@ bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
 
     auto &hand = state_.playersState[idx].hand;
 
-    auto remaining = HandWithout(hand, tiles);
-    if (!remaining)
-        return false;
+    auto remaining = hand;
+    for (const auto letter : tiles) {
+        if (!TakeTile(remaining, letter))
+            return false;
+    }
 
     state_.bag.insert(state_.bag.end(), tiles.begin(), tiles.end());
-    hand = std::move(*remaining);
+    hand = std::move(remaining);
     state_.FillHand(idx);
     Pass();
     return true;
@@ -467,7 +465,7 @@ bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
 
 void ScrabbleGame::ClearPlacement() {
     state_.new_tiles_coordinates.clear();
-    state_.new_letters.clear();
+    state_.new_tiles.clear();
     state_.score = -1;
 }
 
@@ -493,7 +491,7 @@ void ScrabbleGame::draw() {
             if (!board[x][y]) {
                 std::cout << "* ";
             } else {
-                print_char32(*(board[x][y]));
+                print_char32(board[x][y]->letter);
                 std::cout << ' ';
             }
         }

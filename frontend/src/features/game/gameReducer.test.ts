@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SIZE, MAX_SIZE, fieldSchema, openingCells } from '../../shared/field'
-import { canSubmit, editCell, gameReducer, initialState, placement, type GameState } from './gameReducer'
+import { DEFAULT_SIZE, JokerScoring, MAX_SIZE, fieldSchema, openingCells, tileInfo } from '../../shared/field'
+import { canSubmit, editCell, gameReducer, initialState, moveTile, placement, type GameState } from './gameReducer'
 import { myTurn, parseFrame, type Snapshot } from './protocol'
 
 function snapshot(score?: number, width = DEFAULT_SIZE, height = DEFAULT_SIZE): Snapshot {
@@ -9,7 +9,10 @@ function snapshot(score?: number, width = DEFAULT_SIZE, height = DEFAULT_SIZE): 
     public: {
       current_player: score === undefined ? 1 : 0,
       players: [{ id: 5, nick: 'Alice', score: 0 }, { id: 6, nick: 'Bob', score: 0 }],
+      player_count: 2,
       bag_size: 117,
+      hand_size: 7,
+      joker_scoring: 1,
       width,
       height,
       letters: Array.from({ length: width }, () => Array<string>(height).fill(' ')),
@@ -22,9 +25,10 @@ function snapshot(score?: number, width = DEFAULT_SIZE, height = DEFAULT_SIZE): 
 function receive(state: GameState, frame: Snapshot, settled = true) {
   return gameReducer(state, { type: 'receive', frame, settled })
 }
-function put(state: GameState, index: number, x: number, y: number) {
+function put(state: GameState, index: number, x: number, y: number, letter?: string) {
   const selected = gameReducer(state, { type: 'select', index })
-  const tiles = editCell(selected, x, y)!
+  const tiles = editCell(selected, x, y, letter)
+  if (!Array.isArray(tiles)) throw new Error('Expected a complete placement')
   return gameReducer(selected, { type: 'draft', tiles })
 }
 
@@ -49,15 +53,56 @@ describe('game protocol', () => {
     expect(myTurn(snapshot(0))).toBe(true)
   })
 
+  it.each([true, false])('keeps the server-provided lobby role (is_host=%s)', is_host => {
+    const frame = parseFrame(JSON.stringify({ ongoing: false, private: { is_host } }))
+    const state = gameReducer(initialState, { type: 'receive', frame, settled: true })
+    expect(state.lobby?.private?.is_host).toBe(is_host)
+  })
+
   it('uses the same column-major bonus layout for the template, lobby and active game', () => {
     const frame = snapshot(0, 3, 5)
     frame.public.prices[2][4] = 4
     const field = fieldSchema.parse(frame.public)
-    const lobby = parseFrame(JSON.stringify({ ongoing: false, public: field }))
+    const lobby = parseFrame(JSON.stringify({ ongoing: false, public: { ...field, joker_scoring: 1 } }))
     const state = gameReducer(initialState, { type: 'receive', frame: lobby, settled: true })
-    expect(state.lobbyField).toEqual({ width: 3, height: 5, prices: frame.public.prices })
+    expect(state.lobby?.public).toEqual({
+      width: 3, height: 5, prices: frame.public.prices, player_count: 2, hand_size: 7, joker_scoring: 1,
+    })
     expect(parseFrame(JSON.stringify(frame))).toEqual(frame)
-    expect(receive(state, frame).lobbyField).toBeNull()
+    expect(receive(state, frame).lobby).toBeNull()
+  })
+
+  it('tracks occupied seats in the lobby and the third player’s turn after start', () => {
+    const frame = snapshot()
+    frame.public.player_count = 3
+    const lobby = { ongoing: false, public: { ...frame.public, num_of_users: 2 } }
+    expect(parseFrame(JSON.stringify(lobby))).toMatchObject({ public: { player_count: 3, num_of_users: 2 } })
+    lobby.public.num_of_users = 4
+    expect(() => parseFrame(JSON.stringify(lobby))).toThrow()
+    expect(() => parseFrame(JSON.stringify(frame))).toThrow()
+    frame.public.players.push({ id: 8, nick: 'Carl', score: 0 })
+    frame.public.current_player = 2
+    expect(parseFrame(JSON.stringify(frame))).toEqual(frame)
+  })
+
+  it('uses zero-point jokers when a legacy room omits the scoring rule', () => {
+    const frame = snapshot(0)
+    const rules = { ...frame.public, joker_scoring: undefined }
+    for (const data of [{ ongoing: false, public: rules }, { ...frame, public: rules }]) {
+      expect(parseFrame(JSON.stringify(data))).toMatchObject({ public: { joker_scoring: JokerScoring.Zero } })
+    }
+  })
+
+  it('keeps the configured hand size in the lobby and when the bag runs out', () => {
+    const frame = snapshot(0)
+    frame.public.hand_size = 65
+    const lobby = parseFrame(JSON.stringify({ ongoing: false, public: frame.public }))
+    expect(lobby).toMatchObject({ public: { hand_size: 65 } })
+    frame.public.bag_size = 0
+    frame.private.hand = []
+    expect(parseFrame(JSON.stringify(frame))).toEqual(frame)
+    frame.public.hand_size = 66
+    expect(() => parseFrame(JSON.stringify(frame))).toThrow()
   })
 
   it('rejects ragged, transposed or out-of-range bonus layouts', () => {
@@ -77,6 +122,132 @@ describe('game protocol', () => {
 })
 
 describe('local draft', () => {
+  it('moves a specific duplicate and returns it without consuming the selected tile', () => {
+    const state = receive(initialState, snapshot(-1, 4, 8))
+    const selected = gameReducer(state, { type: 'select', index: 2 })
+    const first = moveTile(selected, 1, { x: 2, y: 5 })
+    expect(first).toEqual([{ handIndex: 1, letter: 'А', x: 2, y: 5 }])
+    if (!Array.isArray(first)) throw new Error('Expected a rack placement')
+    const draft = put(gameReducer(selected, { type: 'draft', tiles: first }), 0, 3, 5)
+    const ready = receive(draft, snapshot(4, 4, 8))
+    const moved = moveTile(ready, 1, { x: 3, y: 6 })
+    if (!Array.isArray(moved)) throw new Error('Expected to move the first tile')
+    expect(placement(moved)).toEqual({ action: 'place', coordinates: [[3, 6], [3, 5]], letters: 'АА' })
+    expect(ready.draft[0]).toMatchObject({ x: 2, y: 5 })
+    const updated = gameReducer(ready, { type: 'draft', tiles: moved })
+    expect(canSubmit(updated)).toBe(false)
+    expect(moveTile(updated, 1, 'hand')).toEqual([{ handIndex: 0, letter: 'А', x: 3, y: 5 }])
+    expect(moveTile(updated, 2, 'hand')).toBeNull()
+  })
+
+  it('rejects occupied cells and disabled moves without recalling a tile as a click would', () => {
+    const frame = snapshot(-1)
+    frame.public.letters[8][7] = 'О'
+    const state = put(receive(initialState, frame), 1, 7, 7)
+    for (const index of [0, 1]) {
+      for (const x of [7, 8, -1, 15]) expect(moveTile(state, index, { x, y: 7 })).toBeNull()
+    }
+    expect(moveTile(state, 3, { x: 6, y: 7 })).toBeNull()
+    expect(editCell(state, 7, 7)).toEqual([])
+    for (const blocked of [
+      gameReducer(state, { type: 'swap' }),
+      gameReducer(state, { type: 'send', command: { action: 'pass' } }),
+      gameReducer(state, { type: 'reconnecting' }),
+      receive(state, snapshot()),
+    ]) {
+      expect(moveTile(blocked, 0, { x: 6, y: 7 })).toBeNull()
+      expect(moveTile(blocked, 1, 'hand')).toBeNull()
+    }
+  })
+
+  it('asks for a dragged joker once and keeps its letter, score and placement order when moved', () => {
+    const frame = snapshot(-1)
+    frame.private.hand = ['А', '*', 'Т']
+    const state = { ...receive(initialState, frame), selected: 0 }
+    const cell = { x: 7, y: 7 }
+    expect(moveTile(state, 1, cell)).toBe('chooseJoker')
+    const picker = gameReducer(state, { type: 'joker', cell, index: 1 })
+    const assigned = editCell(picker, cell.x, cell.y, 'А')
+    if (!Array.isArray(assigned)) throw new Error('Expected an assigned joker')
+    const draft = put(gameReducer(picker, { type: 'draft', tiles: assigned }), 2, 8, 7)
+    const moved = moveTile(draft, 1, { x: 8, y: 6 })
+    if (!Array.isArray(moved)) throw new Error('Expected a moved joker')
+    expect(placement(moved)).toEqual({
+      action: 'place', coordinates: [[8, 6], [8, 7]], letters: 'АТ', joker_indices: [0],
+    })
+    expect(moved[0]).toEqual({ ...assigned[0], x: 8, y: 6 })
+    expect(moveTile({ ...draft, draft: moved }, 1, 'hand')).toEqual([draft.draft[1]])
+  })
+
+  it('asks for a joker letter on an empty cell and cancels without changing the draft', () => {
+    const frame = snapshot(-1)
+    frame.private.hand = ['А', '*']
+    const first = put(receive(initialState, frame), 0, 7, 7)
+    const selected = gameReducer(first, { type: 'select', index: 1 })
+    expect(editCell(selected, 7, 7)).toEqual([])
+    for (const letter of [undefined, '*', 'A', 'АБ']) {
+      expect(editCell(selected, 8, 7, letter)).toBe('chooseJoker')
+    }
+    const open = gameReducer(selected, { type: 'joker', cell: { x: 8, y: 7 } })
+    expect(receive(open, frame).jokerCell).toEqual({ x: 8, y: 7 })
+    expect(gameReducer(open, { type: 'joker', cell: null })).toEqual(selected)
+    expect(gameReducer(open, { type: 'reconnecting' }).jokerCell).toBeNull()
+    expect(receive(open, snapshot()).jokerCell).toBeNull()
+  })
+
+  it('sends assigned letters and recalculates joker positions when recalling tiles', () => {
+    const frame = snapshot(-1)
+    frame.private.hand = ['*', 'А', '*']
+    const first = put(receive(initialState, frame), 1, 7, 7)
+    const second = put(first, 0, 8, 7, 'А')
+    const third = put(second, 2, 9, 7, 'Ё')
+    expect(placement(third.draft)).toEqual({
+      action: 'place', coordinates: [[7, 7], [8, 7], [9, 7]], letters: 'ААЁ', joker_indices: [1, 2],
+    })
+    expect(editCell({ ...third, selected: 0 }, 10, 7, 'О')).toBeNull()
+    const recalled = editCell(third, 8, 7)
+    expect(Array.isArray(recalled) && placement(recalled)).toEqual({
+      action: 'place', coordinates: [[7, 7], [9, 7]], letters: 'АЁ', joker_indices: [1],
+    })
+  })
+
+  it('shows the chosen value only on assigned jokers in letter scoring mode', () => {
+    expect(tileInfo('*').points).toBe('')
+    expect(tileInfo('*', false, 2).points).toBe(0)
+    expect(tileInfo('Ф', true)).toEqual({ points: 10, label: 'Джокер, буква Ф, 10 очков' })
+    expect(tileInfo('Ё', true)).toEqual({ points: 1, label: 'Джокер, буква Ё, 1 очко' })
+    expect(tileInfo('Ф', true, 2)).toEqual({ points: 0, label: 'Джокер, буква Ф, 0 очков' })
+    expect(tileInfo('Ф', false, 2).points).toBe(10)
+  })
+
+  it('restores assigned jokers from the rack independently of matching letters', () => {
+    const frame = snapshot(0)
+    frame.public.jokers = [[6, 7]]
+    frame.public.letters[6][7] = 'Д'
+    frame.private.hand = ['А', '*', '*']
+    frame.private.pending_tiles = [
+      { x: 7, y: 7, letter: 'А', joker: true }, { x: 8, y: 7, letter: 'А', joker: true },
+    ]
+    expect(parseFrame(JSON.stringify(frame))).toEqual(frame)
+    const state = receive(initialState, frame)
+    expect(state.draft.map(tile => tile.handIndex)).toEqual([1, 2])
+    expect(canSubmit(state)).toBe(true)
+    expect(placement(state.draft)).toMatchObject({ letters: 'АА', joker_indices: [0, 1] })
+    frame.private.hand.pop()
+    expect(receive(initialState, frame).draft).toEqual([])
+  })
+
+  it('lets the last tile of a large hand be used or exchanged', () => {
+    const frame = snapshot(-1)
+    frame.public.hand_size = 65
+    frame.private.hand = Array<string>(65).fill('А')
+    frame.private.hand[64] = 'Я'
+    const state = receive(initialState, frame)
+    expect(put(state, 64, 0, 0).draft).toEqual([{ handIndex: 64, letter: 'Я', x: 0, y: 0 }])
+    const swap = gameReducer(state, { type: 'swap' })
+    expect(gameReducer(swap, { type: 'select', index: 64 }).swap).toEqual([64])
+  })
+
   it('restores a private draft once per connection and keeps duplicate letters distinct', () => {
     const frame = snapshot(4)
     frame.private.pending_tiles = [{ x: 1, y: 0, letter: 'А' }, { x: 0, y: 0, letter: 'А' }]

@@ -42,20 +42,22 @@ bool GameRoom::join(const RoomPlayer &player,
         return false;
     if (has_player(player.id))
         return true;
-    if (ongoing_ || static_cast<int>(players_.size()) >= game_.get_players_max())
+    if (ongoing_ || static_cast<int>(players_.size()) >= player_count())
         return false;
 
     // Serialize competing joins so a reconnect cannot reserve another seat.
     record_join();
     players_.push_back(player);
+    send_new_states();
     return true;
 }
 
-bool GameRoom::start(int user_id) {
+GameRoom::StartResult GameRoom::start(int user_id) {
     std::unique_lock lock(mutex_);
-    if (!open_ || !has_player(user_id) ||
-        static_cast<int>(players_.size()) != game_.get_players_max())
-        return false;
+    if (!is_host(user_id))
+        return StartResult::not_host;
+    if (!open_ || static_cast<int>(players_.size()) != player_count())
+        return StartResult::not_ready;
     if (!ongoing_) {
         std::vector<int64_t> ids;
         ids.reserve(players_.size());
@@ -65,12 +67,12 @@ bool GameRoom::start(int user_id) {
         ongoing_ = true;
         send_new_states();
     }
-    return true;
+    return StartResult::ok;
 }
 
 bool GameRoom::close_if_host(int user_id) {
     std::unique_lock lock(mutex_);
-    if (players_.front().id != user_id)
+    if (!is_host(user_id))
         return false;
     open_ = false;
     for (auto &[id, session] : sessions_)
@@ -163,10 +165,15 @@ std::string GameRoom::json_game_state_for_user(int user_id) {
     if (!ongoing_) {
         json_vb["public"] =
             services::FieldJson(game_.get_game_state().board_prices);
+        json_vb["public"]["num_of_users"] = players_.size();
+        json_vb["private"]["is_host"] = is_host(user_id);
     } else {
         json_vb["public"] = public_state_();
         json_vb["private"] = private_state_(user_id);
     }
+    json_vb["public"]["player_count"] = player_count();
+    json_vb["public"]["hand_size"] = hand_size();
+    json_vb["public"]["joker_scoring"] = joker_scoring();
     return formats::json::ToStableString(json_vb.ExtractValue());
 }
 
@@ -199,20 +206,19 @@ formats::json::Value GameRoom::public_state_() {
                 << (state.board_letters.empty()
                         ? -1
                         : (int)state.board_letters[0].size());
+    std::vector<std::vector<size_t>> jokers;
     json_vb["letters"].Resize(state.board_letters.size());
     for (size_t x = 0; x < state.board_letters.size(); ++x) {
         json_vb["letters"][x].Resize(state.board_letters[x].size());
         for (size_t y = 0; y < state.board_letters[x].size(); ++y) {
-            std::string cell;
-            if (state.board_letters[x][y]) {
-                cell = Char32ToUtf8(*state.board_letters[x][y]);
-            } else {
-                cell = " "; // пустая клетка
-            }
-            json_vb["letters"][x][y] = cell;
+            const auto &tile = state.board_letters[x][y];
+            json_vb["letters"][x][y] = tile ? Char32ToUtf8(tile->letter) : " ";
+            if (tile && tile->joker)
+                jokers.push_back({x, y});
         }
         LOG_TRACE() << "public_state_: letters row x=" << x << " done";
     }
+    json_vb["jokers"] = jokers;
     LOG_TRACE() << "public_state_: after letters";
 
     LOG_TRACE() << "public_state_: done";
@@ -245,8 +251,10 @@ formats::json::Value GameRoom::private_state_(int user_id) {
         for (size_t i = 0; i < coords.size(); ++i) {
             json_vb["pending_tiles"][i]["x"] = coords[i][0];
             json_vb["pending_tiles"][i]["y"] = coords[i][1];
-            json_vb["pending_tiles"][i]["letter"] =
-                Char32ToUtf8(state.new_letters[i]);
+            const auto &tile = state.new_tiles[i];
+            json_vb["pending_tiles"][i]["letter"] = Char32ToUtf8(tile.letter);
+            if (tile.joker)
+                json_vb["pending_tiles"][i]["joker"] = true;
         }
     }
     return json_vb.ExtractValue();
@@ -256,16 +264,18 @@ void GameRoom::action_place_(const formats::json::Value &json_msg,
                              PlayerSession &session) {
     std::vector<std::vector<int>> coordinates =
         json_msg["coordinates"].As<std::vector<std::vector<int>>>();
-    std::string letters = json_msg["letters"].As<std::string>();
-    std::vector<char32_t> tiles = utf8str_to_utf32vec_(letters);
+    auto text = json_msg["letters"].As<std::string>();
+    const auto letters = utf8str_to_utf32vec_(text);
+    const auto joker_indices =
+        json_msg["joker_indices"].As<std::vector<int>>(std::vector<int>{});
 
-    if (coordinates.empty() && tiles.empty()) {
+    if (coordinates.empty() && letters.empty() && joker_indices.empty()) {
         game_.ClearPlacement();
         session.send_raw_message(json_game_state_for_user(session.user_id));
         return;
     }
 
-    auto error = game_.TryPlaceTiles(std::move(coordinates), std::move(tiles));
+    auto error = game_.TryPlaceTiles(std::move(coordinates), letters, joker_indices);
     if (!error.empty()) {
         formats::json::ValueBuilder vb;
         vb["error"] = error;

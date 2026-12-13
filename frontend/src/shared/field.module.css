@@ -45,6 +45,13 @@
 }
 .cell[data-state=empty] { font-size: clamp(9px, var(--step) * .37, 18px); }
 .cell[data-opening=true] { border: 2px dashed currentColor; }
+.face[data-joker=true]::before {
+  content: '*';
+  position: absolute;
+  top: 5%;
+  right: 7%;
+  font-size: .65em;
+}
 .face {
   position: relative;
   padding: 0 .2em .24em 0;

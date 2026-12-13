@@ -50,6 +50,59 @@ bool HasField(const formats::json::Value &body) {
            !body["prices"].IsMissing();
 }
 
+int ReadHandSize(const formats::json::Value &value) {
+    const int size = value.IsInt() ? value.As<int>() : 0;
+    if (size < ScrabbleGame::kMinHandSize || size > ScrabbleGame::kMaxHandSize)
+        Reject("Invalid hand size");
+    return size;
+}
+
+int ReadPlayerCount(const formats::json::Value &value) {
+    const int count = value.IsInt() ? value.As<int>() : 0;
+    if (count < ScrabbleGame::kMinPlayerCount ||
+        count > ScrabbleGame::kMaxPlayerCount)
+        Reject("Invalid player count");
+    return count;
+}
+
+ScrabbleGame::JokerScoring ReadJokerScoring(const formats::json::Value &value) {
+    using ScrabbleGame::JokerScoring;
+    if (!value.IsInt())
+        Reject("Invalid joker scoring");
+    const auto mode = static_cast<JokerScoring>(value.As<int>());
+    if (mode != JokerScoring::Letter && mode != JokerScoring::Zero)
+        Reject("Invalid joker scoring");
+    return mode;
+}
+
+ScrabbleGame::GameSettings ReadSettings(const formats::json::Value &body,
+                                        ScrabbleGame::GameSettings settings = {}) {
+    if (HasField(body))
+        settings.prices = ReadField(body);
+    if (!body["hand_size"].IsMissing())
+        settings.hand_size = ReadHandSize(body["hand_size"]);
+    if (!body["player_count"].IsMissing())
+        settings.player_count = ReadPlayerCount(body["player_count"]);
+    if (!body["joker_scoring"].IsMissing())
+        settings.joker_scoring = ReadJokerScoring(body["joker_scoring"]);
+    if (settings.player_count * settings.hand_size > ScrabbleGame::kBagSize)
+        Reject("Not enough tiles for all players");
+    return settings;
+}
+
+formats::json::ValueBuilder
+SettingsJson(const ScrabbleGame::GameSettings &settings) {
+    auto result = FieldJson(settings.prices);
+    result["player_count"] = settings.player_count;
+    result["hand_size"] = settings.hand_size;
+    result["joker_scoring"] = static_cast<int>(settings.joker_scoring);
+    return result;
+}
+
+std::string SerializeSettings(const ScrabbleGame::GameSettings &settings) {
+    return formats::json::ToStableString(SettingsJson(settings).ExtractValue());
+}
+
 std::string ProfileName(const formats::json::Value &body) {
     if (!body["name"].IsString())
         Reject("Invalid profile name");
@@ -92,7 +145,7 @@ formats::json::Value GameProfiles::List(std::optional<int64_t> saved_id) const {
                user_id_)
             .AsVector<ProfileRow>();
     formats::json::ValueBuilder response;
-    auto standard = FieldJson(ScrabbleGame::DefaultPrices());
+    auto standard = SettingsJson({});
     standard["profile_id"] = kDefaultId;
     standard["name"] = "Default";
     response["profiles"].PushBack(std::move(standard));
@@ -101,8 +154,9 @@ formats::json::Value GameProfiles::List(std::optional<int64_t> saved_id) const {
         response["saved_profile_id"] = *saved_id;
 
     for (const auto &row : profiles) {
-        formats::json::ValueBuilder profile{
-            formats::json::FromString(row.field_json)};
+        // Fill in rules added after the profile was saved.
+        const auto saved = formats::json::FromString(row.field_json);
+        auto profile = SettingsJson(ReadSettings(saved));
         profile["profile_id"] = row.id;
         profile["name"] = row.name;
         response["profiles"].PushBack(std::move(profile));
@@ -117,31 +171,31 @@ int64_t GameProfiles::Save(const formats::json::Value &body) const {
     if (!body["profile_id"].IsMissing())
         id = ProfileId(body, false);
     const auto name = ProfileName(body);
-    // A rename must not replace the field or overwrite concurrent field edits.
-    std::optional<std::string> field;
-    if (!id || HasField(body))
-        field = formats::json::ToStableString(
-            FieldJson(ReadField(body)).ExtractValue());
-
     if (id) {
+        // Validate the combined deal under the write lock. Different tabs
+        // can change the number of seats and the hand size independently.
+        auto tx = db_->Begin(OperationType::kReadWrite,
+                             storages::sqlite::settings::TransactionOptions());
+        const auto saved = tx.Execute("SELECT field_json FROM game_profiles "
+                                      "WHERE user_id = $1 AND id = $2",
+                                      user_id_, *id)
+                               .AsOptionalSingleField<std::string>();
+        if (!saved)
+            Reject("Profile not found");
+        const auto current = formats::json::FromString(*saved);
+        const auto updated = ReadSettings(body, ReadSettings(current));
         const auto result =
-            db_->Execute(OperationType::kReadWrite,
-                         "UPDATE OR IGNORE game_profiles SET name = $1, "
-                         "field_json = COALESCE($2, field_json) "
-                         "WHERE user_id = $3 AND id = $4",
-                         name, field, user_id_, *id)
+            tx.Execute("UPDATE OR IGNORE game_profiles SET name = $1, "
+                       "field_json = $2 WHERE user_id = $3 AND id = $4",
+                       name, SerializeSettings(updated), user_id_, *id)
                 .AsExecutionResult();
-        if (result.rows_affected)
-            return *id;
-        const auto exists =
-            db_->Execute(OperationType::kReadOnly,
-                         "SELECT EXISTS(SELECT 1 FROM game_profiles WHERE "
-                         "user_id = $1 AND id = $2)",
-                         user_id_, *id)
-                .AsSingleField<int>();
-        Reject(exists ? "Profile name already exists" : "Profile not found");
+        if (!result.rows_affected)
+            Reject("Profile name already exists");
+        tx.Commit();
+        return *id;
     }
 
+    const auto settings = SerializeSettings(ReadSettings(body));
     // Count and insert under the same SQLite write lock, even with multiple
     // tabs.
     const auto result = db_->Execute(OperationType::kReadWrite, R"(
@@ -150,7 +204,7 @@ int64_t GameProfiles::Save(const formats::json::Value &body) const {
             WHERE (SELECT COUNT(*) FROM game_profiles WHERE user_id = $1) < $4
             ON CONFLICT(user_id, name) DO NOTHING
         )",
-                                     user_id_, name, field, kMaxProfiles)
+                                     user_id_, name, settings, kMaxProfiles)
                             .AsExecutionResult();
     if (result.rows_affected)
         return result.last_insert_id;
@@ -196,15 +250,16 @@ void GameProfiles::Delete(const formats::json::Value &body) const {
         Reject("Profile not found");
 }
 
-ScrabbleGame::Prices
+ScrabbleGame::GameSettings
 GameProfiles::ForGame(const formats::json::Value &body) const {
     if (body["profile_id"].IsMissing())
-        return ReadField(body);
-    if (HasField(body))
+        return ReadSettings(body);
+    if (HasField(body) || !body["player_count"].IsMissing() ||
+        !body["hand_size"].IsMissing() || !body["joker_scoring"].IsMissing())
         Reject("Conflicting field settings");
     const auto id = ProfileId(body, true);
     if (id == kDefaultId)
-        return ScrabbleGame::DefaultPrices();
+        return {};
     const auto field = db_->Execute(OperationType::kReadOnly,
                                     "SELECT field_json FROM game_profiles "
                                     "WHERE user_id = $1 AND id = $2",
@@ -212,7 +267,7 @@ GameProfiles::ForGame(const formats::json::Value &body) const {
                            .AsOptionalSingleField<std::string>();
     if (!field)
         Reject("Profile not found");
-    return ReadField(formats::json::FromString(*field));
+    return ReadSettings(formats::json::FromString(*field));
 }
 
 } // namespace services::http

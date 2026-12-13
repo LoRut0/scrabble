@@ -433,17 +433,6 @@ inline constexpr std::string_view SqlPlayerByJti = R"~(
     JOIN users u ON u.id = t.user_id
     WHERE t.jti = $1 AND t.expires_at > CURRENT_TIMESTAMP AND t.revoked_at IS NULL
 )~";
-/*
- * @brief checks if host is user_id
- * @param {game_id}
- * @param {user_id} user if of host
- * @retval {1} 1 row if user is host else 0 rows
- */
-inline constexpr std::string_view SqlCheckHost = R"~(
-    SELECT 1 
-    FROM games
-        WHERE id = $1 AND host_user_id = $2
-)~";
 
 ScrabbleGame::RoomPlayer
 GameHandler::player_from_token_(const std::string &token) const {
@@ -515,9 +504,9 @@ GameHandler::GameHandler(const components::ComponentConfig &config,
 
 std::string GameHandler::create_game_(server::http::HttpRequest &request,
                                       const ScrabbleGame::RoomPlayer &host,
-                                      ScrabbleGame::Prices prices) const {
+                                      ScrabbleGame::GameSettings settings) const {
     const int user_id = host.id;
-    ScrabbleGame::ScrabbleGame game(word_checker_, std::move(prices));
+    ScrabbleGame::ScrabbleGame game(word_checker_, std::move(settings));
     LOG_DEBUG() << "create_game_: before select";
     // deleting game if already exists
     storages::sqlite::ResultSet select_result =
@@ -582,7 +571,12 @@ std::string GameHandler::start_game_(server::http::HttpRequest &request,
     std::shared_ptr<ScrabbleGame::GameRoom> game =
         game_storage_client_->get_game_room(game_id);
 
-    if (!game || !game->start(user_id))
+    using StartResult = ScrabbleGame::GameRoom::StartResult;
+    const auto result = game ? game->start(user_id) : StartResult::not_ready;
+    if (result == StartResult::not_host)
+        throw server::handlers::ClientError{
+            server::handlers::ExternalBody{"User is not host"}};
+    if (result == StartResult::not_ready)
         throw server::handlers::ClientError{
             server::handlers::ExternalBody{"Game is not ready to start"}};
 
@@ -663,8 +657,11 @@ std::string GameHandler::list_games_(server::http::HttpRequest &request) const {
         vb_game_info["game_id"] = game_info.game_id;
         vb_game_info["host_user_name"] = game_info.host_user_name;
         vb_game_info["num_of_users"] = game_info.num_of_users;
+        vb_game_info["player_count"] = room->player_count();
         vb_game_info["width"] = room->width();
         vb_game_info["height"] = room->height();
+        vb_game_info["hand_size"] = room->hand_size();
+        vb_game_info["joker_scoring"] = room->joker_scoring();
         json_vb["game_info_list"].PushBack(std::move(vb_game_info));
     }
 
@@ -695,7 +692,7 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     };
     switch (from_string_GameAction(action)) {
     case GameAction::create:
-        // Resolve and validate the field before replacing the host's room.
+        // Validate all settings before replacing the host's room.
         return create_game_(request, player, profiles.ForGame(json));
     case GameAction::create_helper_field:
         return respond(FieldJson(ReadDefaultField(json)).ExtractValue());

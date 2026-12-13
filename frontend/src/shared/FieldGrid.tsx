@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { bonuses, tileInfo } from './field'
+import { bonuses, tileInfo, type JokerScoring } from './field'
 import styles from './field.module.css'
 
 type FieldGridProps = {
@@ -8,10 +8,11 @@ type FieldGridProps = {
   enabled: boolean
   onCell: (x: number, y: number) => void
   opening?: ReadonlySet<number>
-  tileAt?: (x: number, y: number) => { letter: string; pending?: boolean } | undefined
+  jokerScoring?: JokerScoring
+  tileAt?: (x: number, y: number) => { letter: string; handIndex?: number; joker?: boolean } | undefined
 }
 
-export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening }: FieldGridProps) {
+export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening, jokerScoring }: FieldGridProps) {
   const width = prices.length
   const height = prices[0].length
   const [focus, setFocus] = useState<number | null>(null)
@@ -33,7 +34,7 @@ export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening }: F
   }
 
   return (
-    <div className={styles.viewport}>
+    <div className={styles.viewport} data-field-viewport>
       <div role="group" aria-label={label} className={styles.grid}
         style={{ '--columns': width, '--rows': height } as CSSProperties}>
         {Array.from({ length: width * height }, (_, i) => {
@@ -42,16 +43,18 @@ export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening }: F
           const code = prices[x][y]
           const bonus = bonuses[code]
           const tile = tileAt?.(x, y)
-          const info = tile && tileInfo(tile.letter)
-          const state = tile ? (tile.pending ? 'pending' : 'placed') : 'empty'
+          const info = tile && tileInfo(tile.letter, tile.joker, jokerScoring)
+          const pending = tile?.handIndex !== undefined
+          const state = tile ? (pending ? 'pending' : 'placed') : 'empty'
           const disabled = !enabled || state === 'placed'
           const isOpeningCell = !tile && opening?.has(i)
           const title = (info?.label ?? bonus.label) + (isOpeningCell ? ', центр для первого слова' : '')
-            + (tile?.pending ? ', вернуть в руку' : '')
+            + (pending ? ', переместить или вернуть в руку' : '')
           return (
             <button key={i} type="button" className={styles.cell + ' ' + (tile ? styles.face : styles.bonus)}
               data-x={x} data-y={y} data-state={state} data-bonus={code} data-points={info?.points}
-              data-opening={isOpeningCell}
+              data-opening={isOpeningCell} data-joker={tile?.joker}
+              data-hand-index={enabled ? tile?.handIndex : undefined}
               tabIndex={i === active && enabled ? 0 : -1} aria-disabled={disabled}
               aria-label={'Столбец ' + (x + 1) + ', ряд ' + (y + 1) + ', ' + title}
               title={title} onFocus={() => setFocus(i)} onKeyDown={event => moveFocus(event, i)}

@@ -1,15 +1,19 @@
 import { messageFor } from '../../shared/api'
-import type { Field } from '../../shared/field'
-import { myTurn, type GameAction, type ServerFrame, type Snapshot, type TurnAction } from './protocol'
+import { russianAlphabet } from '../../shared/field'
+import { myTurn, type GameAction, type Lobby, type ServerFrame, type Snapshot, type TurnAction } from './protocol'
 
-export type Placement = { x: number; y: number; letter: string; handIndex: number }
+type Cell = { x: number; y: number }
+export type TileTarget = Cell | 'hand'
+export type Placement = Cell & { letter: string; handIndex: number; joker?: boolean }
+type DraftEdit = Placement[] | 'chooseJoker' | null
 
 export type GameState = {
   status: 'connecting' | 'reconnecting' | 'lobby' | 'playing' | 'closed'
-  lobbyField: Field | null
+  lobby: Lobby | null
   snapshot: Snapshot | null
   draft: Placement[]
   selected: number | null
+  jokerCell: Cell | null
   swap: number[] | null
   score: number | null
   submitting: TurnAction | null
@@ -17,9 +21,9 @@ export type GameState = {
   error: string
 }
 
-const emptyDraft = { draft: [], selected: null, score: null }
+const emptyDraft = { draft: [], selected: null, jokerCell: null, score: null }
 export const initialState: GameState = {
-  ...emptyDraft, status: 'connecting', lobbyField: null, snapshot: null, swap: null,
+  ...emptyDraft, status: 'connecting', lobby: null, snapshot: null, swap: null,
   submitting: null, history: [], error: '',
 }
 
@@ -28,6 +32,7 @@ export type GameEvent =
   | { type: 'reconnecting' | 'closed' }
   | { type: 'error'; message: string }
   | { type: 'select'; index: number }
+  | { type: 'joker'; cell: GameState['jokerCell']; index?: number }
   | { type: 'draft'; tiles: Placement[] }
   | { type: 'swap' }
   | { type: 'send'; command: TurnAction }
@@ -54,12 +59,14 @@ function historyAfter(state: GameState, next: Snapshot) {
 // Hand positions are local to the UI. Match each occurrence only once.
 function restoreDraft(frame: Snapshot): Placement[] {
   const draft: Placement[] = []
-  for (const { x, y, letter } of frame.private.pending_tiles ?? []) {
+  for (const tile of frame.private.pending_tiles ?? []) {
+    const { x, y, letter, joker } = tile
+    const handLetter = joker ? '*' : letter
     const handIndex = frame.private.hand.findIndex((tile, index) =>
-      tile === letter && !draft.some(placed => placed.handIndex === index))
+      tile === handLetter && !draft.some(placed => placed.handIndex === index))
     if (handIndex < 0 || frame.public.letters[x]?.[y] !== ' '
       || draft.some(tile => tile.x === x && tile.y === y)) return []
-    draft.push({ x, y, letter, handIndex })
+    draft.push({ ...tile, handIndex })
   }
   return draft
 }
@@ -73,7 +80,7 @@ function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }
       score: state.draft.length ? -1 : null,
     }
   }
-  if (!frame.ongoing) return { ...initialState, status: 'lobby', lobbyField: frame.public ?? null, error: state.error }
+  if (!frame.ongoing) return { ...initialState, status: 'lobby', lobby: frame, error: state.error }
 
   const turnChanged = state.snapshot?.public.current_player !== frame.public.current_player
   const resuming = state.status === 'connecting' || state.status === 'reconnecting'
@@ -81,7 +88,7 @@ function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }
     : !turnChanged && myTurn(frame) ? state.draft : []
   return {
     ...state,
-    lobbyField: null,
+    lobby: null,
     snapshot: frame,
     status: 'playing',
     history: historyAfter(state, frame),
@@ -90,6 +97,7 @@ function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }
     error: turnChanged ? '' : state.error,
     draft,
     selected: turnChanged ? null : state.selected,
+    jokerCell: turnChanged ? null : state.jokerCell,
     // A previous validation or poll must not enable submit for a newer draft.
     score: draft.length && settled ? frame.private.pending_score ?? null : null,
   }
@@ -111,28 +119,46 @@ export function gameReducer(state: GameState, event: GameEvent): GameState {
       }
       return { ...state, selected: state.selected === index ? null : index }
     }
-    case 'draft': return { ...state, draft: event.tiles, selected: null, score: null, error: '' }
+    case 'joker': return { ...state, jokerCell: event.cell, selected: event.index ?? state.selected }
+    case 'draft': return { ...state, ...emptyDraft, draft: event.tiles, error: '' }
     case 'swap': return { ...state, swap: state.swap ? null : [], selected: null, error: '' }
     case 'send': return { ...state, submitting: event.command, error: '' }
   }
 }
 
-export function editCell(state: GameState, x: number, y: number): Placement[] | null {
-  const { draft, selected, snapshot } = state
-  if (!snapshot || !myTurn(snapshot) || state.status !== 'playing' || state.swap || state.submitting) return null
-  if (snapshot.public.letters[x]?.[y] !== ' ') return null
-  if (draft.some(tile => tile.x === x && tile.y === y)) {
-    return draft.filter(tile => tile.x !== x || tile.y !== y)
-  }
+export function editCell(state: GameState, x: number, y: number, jokerLetter?: string): DraftEdit {
+  const { draft, selected } = state
+  const pending = draft.find(tile => tile.x === x && tile.y === y)
+  if (pending) return moveTile(state, pending.handIndex, 'hand')
   if (selected === null || draft.some(tile => tile.handIndex === selected)) return null
-  return [...draft, { x, y, letter: snapshot.private.hand[selected], handIndex: selected }]
+  return moveTile(state, selected, { x, y }, jokerLetter)
+}
+
+// A rack slot identifies the same tile throughout the turn, including duplicates and assigned jokers.
+export function moveTile(state: GameState, handIndex: number, target: TileTarget, jokerLetter?: string): DraftEdit {
+  const { draft, snapshot } = state
+  if (!snapshot || !myTurn(snapshot) || state.status !== 'playing' || state.swap || state.submitting) return null
+  const letter = snapshot.private.hand[handIndex]
+  if (!letter) return null
+  const source = draft.find(tile => tile.handIndex === handIndex)
+  if (target === 'hand') return source ? draft.filter(tile => tile !== source) : null
+  const { x, y } = target
+  if (snapshot.public.letters[x]?.[y] !== ' ' || draft.some(tile => tile.x === x && tile.y === y)) return null
+  if (source) return draft.map(tile => tile === source ? { ...tile, x, y } : tile)
+  if (letter === '*') {
+    if (!jokerLetter || jokerLetter.length !== 1 || !russianAlphabet.includes(jokerLetter)) return 'chooseJoker'
+    return [...draft, { x, y, letter: jokerLetter, handIndex, joker: true }]
+  }
+  return [...draft, { x, y, letter, handIndex }]
 }
 
 export function placement(tiles: Placement[]): GameAction {
+  const jokerIndices = tiles.flatMap((tile, index) => tile.joker ? [index] : [])
   return {
     action: 'place',
     coordinates: tiles.map(({ x, y }) => [x, y]),
     letters: tiles.map(tile => tile.letter).join(''),
+    ...(jokerIndices.length > 0 && { joker_indices: jokerIndices }),
   }
 }
 

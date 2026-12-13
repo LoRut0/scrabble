@@ -1,6 +1,8 @@
 import asyncio
 import json
 
+import pytest
+
 
 async def test_register(service_client):
     resp = await service_client.post('/reg', json={
@@ -65,12 +67,24 @@ async def test_create_and_join_game(player):
     assert await player.game('join', game_id=game_id) == game_id
     assert await player.rooms() == [{
         'game_id': game_id, 'host_user_name': player.nick, 'num_of_users': 1,
-        'width': 15, 'height': 15,
+        'width': 15, 'height': 15, 'hand_size': 7, 'joker_scoring': 1, 'player_count': 2,
     }]
 
 
-async def test_websocket_auth(player, register_player, websocket_client):
+async def test_only_host_can_start_game(player, register_player):
     game_id = await player.game('create')
+    guest = await register_player()
+    await player.game('start', game_id=game_id, error='Game is not ready to start')
+    await guest.game('start', game_id=game_id, error='User is not host')
+    await guest.game('join', game_id=game_id)
+    await guest.game('start', game_id=game_id, error='User is not host')
+    assert await player.game('start', game_id=game_id) == game_id
+    await guest.game('start', game_id=game_id, error='User is not host')
+
+
+@pytest.mark.parametrize('settings, hand_size', [({}, 7), ({'hand_size': 2}, 2)])
+async def test_websocket_auth(player, register_player, websocket_client, settings, hand_size):
+    game_id = await player.game('create', **settings)
     guest = await register_player()
     assert await guest.game('join', game_id=game_id) == game_id
     assert await player.game('start', game_id=game_id) == game_id
@@ -80,4 +94,7 @@ async def test_websocket_auth(player, register_player, websocket_client):
         data = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
         assert data['ongoing'] is True
         assert data['public']['letters'] == [[' '] * 15 for _ in range(15)]
-        assert len(data['private']['hand']) == 7
+        assert data['public']['hand_size'] == len(data['private']['hand']) == hand_size
+        assert data['public']['joker_scoring'] == 1
+        assert data['public']['player_count'] == 2
+        assert data['public']['bag_size'] == 131 - 2 * hand_size

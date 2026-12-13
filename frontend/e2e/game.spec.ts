@@ -1,18 +1,28 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const phone = { width: 390, height: 844 }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const room = (page: Page, host: string) => page.getByRole('article').filter({ hasText: host })
 const hand = (page: Page) => page.getByRole('group', { name: 'Ваши фишки' }).getByRole('button')
+const handSize = (page: Page) => page.getByLabel('Фишек на руке', { exact: true })
+const playerCount = (page: Page) => page.getByRole('combobox', { name: 'Количество игроков' })
+const jokerScoring = (page: Page) => page.getByRole('combobox', { name: 'Очки за джокера' })
 const cell = (page: Page, x: number, y: number) => page.locator(`[data-x="${x}"][data-y="${y}"]`)
 const score = (page: Page) => page.getByText('Очки за текущий ход').locator('strong')
 const profile = (page: Page) => page.getByRole('combobox', { name: 'Профиль игры' })
 
-async function createDefault(page: Page) {
+async function createDefault(page: Page, tiles?: number) {
   await button(page, 'Создать игру').click()
   await expect(profile(page)).toHaveValue('0')
+  if (tiles !== undefined) await handSize(page).fill(String(tiles))
   await button(page, 'Создать с этим полем').click()
+}
+
+async function expectLobby(host: Page, guest: Page) {
+  await expect(button(host, 'Начать игру')).toBeVisible()
+  await expect(guest.getByText('Дождитесь, пока создатель комнаты начнёт игру.')).toBeVisible()
+  await expect(button(guest, 'Начать игру')).toHaveCount(0)
 }
 
 async function gameRequests(page: Page) {
@@ -44,8 +54,9 @@ function pairs(tiles: Tile[]) {
 
 async function exchangeRack(player: Page, other: Page) {
   await button(player, 'Поменять фишки').click()
-  for (const tile of await hand(player).all()) await tile.click()
-  await button(player, 'Подтвердить обмен (7)').click()
+  const tiles = await hand(player).all()
+  for (const tile of tiles) await tile.click()
+  await button(player, 'Подтвердить обмен (' + tiles.length + ')').click()
   await expect(button(other, 'Пас')).toBeEnabled()
 }
 
@@ -157,7 +168,7 @@ test('создание и завершение комнаты с подтвер�
   await expect(room(page, nick)).toHaveCount(0)
   await createDefault(page)
   const item = room(page, nick)
-  await expect(item).toContainText('Игроков: 1')
+  await expect(item).toContainText('Игроков: 1 из 2')
   page.once('dialog', dialog => dialog.dismiss())
   await item.getByText('Завершить').click()
   await expect(item).toBeVisible()
@@ -212,12 +223,23 @@ test('выбор избранного профиля и настройка по�
   await settings.click()
   await button(page, 'Новый профиль').click()
   await page.getByLabel('Название профиля').fill('Быстрая партия')
+  await expect(jokerScoring(page)).toHaveValue('1')
+  await jokerScoring(page).selectOption('2')
+  await expect(handSize(page)).toHaveValue('7')
+  await handSize(page).fill('1')
+  await expect(save).toBeDisabled()
+  await expect(page.getByRole('alert')).toContainText('от 2 до 65')
+  await handSize(page).fill('9')
+  await playerCount(page).selectOption('4')
   await page.getByLabel('Ширина').fill('9')
   await page.getByLabel('Высота').fill('6')
   await button(page, 'Буква ×3').click()
   await cell(page, 7, 3).click()
   await save.click()
   await expect(selected).toContainText('Быстрая партия')
+  await expect(page.getByRole('dialog')).toContainText('Количество игроков · 4')
+  await expect(page.getByRole('dialog')).toContainText('Фишек на руке · 9')
+  await expect(page.getByRole('dialog')).toContainText('Очки за джокера · Всегда 0 очков')
   const id = await profile(page).inputValue()
   await button(page, 'Сделать избранным').click()
   await expect(button(page, 'Избранный профиль')).toBeDisabled()
@@ -226,26 +248,45 @@ test('выбор избранного профиля и настройка по�
   await page.reload()
   await button(page, 'Создать игру').click()
   await expect(profile(page)).toHaveValue(id)
+  await expect(playerCount(page)).toHaveValue('4')
+  await expect(handSize(page)).toHaveValue('9')
+  await expect(jokerScoring(page)).toHaveValue('2')
   await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '2')
   await profile(page).selectOption('0')
+  await expect(playerCount(page)).toHaveValue('2')
+  await expect(jokerScoring(page)).toHaveValue('1')
+  await expect(handSize(page)).toHaveValue('7')
   await expect(page.getByLabel('Ширина')).toHaveValue('15')
   await profile(page).selectOption(id)
   await create.click()
   await expect(room(page, nick)).toContainText('Поле 9 × 6')
+  await expect(room(page, nick)).toContainText('Игроков: 1 из 4')
+  await expect(room(page, nick)).toContainText('Фишек на руке · 9')
+  await expect(room(page, nick)).toContainText('Джокер · Всегда 0 очков')
 
   await page.setViewportSize(phone)
   await button(page, 'Создать игру').click()
   await expect(profile(page)).toHaveValue(id)
+  await expect(create).toBeInViewport({ ratio: 1 })
   await capture(page, 'create-from-profile-mobile')
+  await playerCount(page).selectOption('3')
+  await jokerScoring(page).selectOption('1')
+  await handSize(page).fill('2')
   await page.getByLabel('Ширина').fill('8')
   await button(page, 'Обычная клетка').click()
   await cell(page, 7, 3).click()
   await create.click()
   await expect(room(page, nick)).toContainText('Поле 8 × 6')
+  await expect(room(page, nick)).toContainText('Игроков: 1 из 3')
+  await expect(room(page, nick)).toContainText('Фишек на руке · 2')
+  await expect(room(page, nick)).toContainText('Джокер · Как у буквы')
 
   await settings.click()
   await expect(profile(page)).toHaveValue(id)
   await button(page, 'Изменить').click()
+  await expect(playerCount(page)).toHaveValue('4')
+  await expect(handSize(page)).toHaveValue('9')
+  await expect(jokerScoring(page)).toHaveValue('2')
   await expect(page.getByLabel('Ширина')).toHaveValue('9')
   await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '2')
   await page.getByLabel('Название профиля').fill('Мини')
@@ -265,6 +306,102 @@ test('выбор избранного профиля и настройка по�
   await room(page, nick).getByText('Войти').click()
   await expect(page.locator('[data-x][data-y]')).toHaveCount(8 * 6)
   await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '0')
+})
+
+test('шесть игроков занимают места и ходят по очереди', async ({ page: host, browser, baseURL }) => {
+  test.slow()
+  const { nick } = await register(host)
+  await button(host, 'Создать игру').click()
+  const count = playerCount(host)
+  const create = button(host, 'Создать с этим полем')
+  await expect(count).toHaveValue('2')
+  await expect(count.locator('option')).toHaveText(['2', '3', '4', '5', '6'])
+  await handSize(host).fill('22')
+  await count.selectOption('6')
+  await expect(handSize(host)).toHaveValue('22')
+  await expect(handSize(host)).toHaveAttribute('max', '21')
+  await expect(host.getByRole('alert')).toContainText('от 2 до 21')
+  await expect(create).toBeDisabled()
+  await handSize(host).fill('21')
+  await expect(create).toBeInViewport({ ratio: 1 })
+  await capture(host, 'six-player-settings')
+  await create.click()
+  await room(host, nick).getByText('Войти').click()
+  const start = button(host, 'Начать игру')
+  const players = [host]
+  const names = [nick]
+  for (let joined = 1; joined < 6; joined++) {
+    await expect(host.getByText('Игроков: ' + joined + ' из 6')).toBeVisible()
+    await expect(start).toBeDisabled()
+    const guest = await browser.newPage({ baseURL, viewport: phone })
+    names.push((await register(guest)).nick)
+    await expect(room(guest, nick)).toContainText('Игроков: ' + joined + ' из 6')
+    await room(guest, nick).getByText('Войти').click()
+    await expectLobby(host, guest)
+    players.push(guest)
+  }
+  await expect(host.getByText('Игроков: 6 из 6')).toBeVisible()
+  await expect(start).toBeEnabled()
+  await capture(players[5], 'six-player-lobby-mobile')
+  await start.click()
+  for (const page of players) {
+    await expect(hand(page)).toHaveCount(21)
+    await expect(page.locator('[aria-current] span')).toHaveText(names)
+    await expect(page.getByText('Осталось фишек').locator('strong')).toHaveText('5')
+  }
+  for (const [index, page] of players.entries()) {
+    await expect(host.locator('[aria-current=true] span')).toHaveText(names[index])
+    await expect(button(page, 'Пас')).toBeEnabled()
+    if (index === 5) await capture(page, 'six-player-turn-mobile')
+    await button(page, 'Пас').click()
+  }
+  await expect(button(host, 'Пас')).toBeEnabled()
+  await Promise.all(players.slice(1).map(guest => guest.close()))
+})
+
+test('разовая настройка на 65 фишек и обмен на телефоне', async ({ page: host, browser, baseURL }) => {
+  const guest = await browser.newPage({ baseURL, viewport: phone, hasTouch: true })
+  const { nick } = await register(host)
+  await register(guest)
+  await button(host, 'Создать игру').click()
+  const create = button(host, 'Создать с этим полем')
+  for (const invalid of ['', '2.5', '66']) {
+    await handSize(host).fill(invalid)
+    await expect(handSize(host)).toHaveAttribute('aria-invalid', 'true')
+    await expect(create).toBeDisabled()
+  }
+  await handSize(host).fill('65')
+  await create.click()
+  await expect(room(host, nick)).toContainText('Фишек на руке · 65')
+  await button(guest, 'Обновить').click()
+  for (const page of [host, guest]) {
+    await expect(room(page, nick)).toContainText('Фишек на руке · 65')
+    await room(page, nick).getByText('Войти').click()
+    await expect(page.getByRole('region', { name: 'Поле' }).getByText('Фишек на руке · 65')).toBeVisible()
+  }
+  await expectLobby(host, guest)
+  await button(host, 'Начать игру').click()
+  for (const page of [host, guest]) {
+    await expect(hand(page)).toHaveCount(65)
+    await expect(page.getByText('Осталось фишек').locator('strong')).toHaveText('1')
+    const group = page.getByRole('group', { name: 'Ваши фишки' })
+    expect(await group.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await button(host, 'Пас').click()
+  await button(guest, 'Поменять фишки').tap()
+  await hand(guest).first().tap()
+  await hand(guest).last().tap()
+  await expect(hand(guest).last()).toHaveAttribute('aria-pressed', 'true')
+  await capture(guest, 'hand-65-mobile')
+  await button(guest, 'Подтвердить обмен (2)').tap()
+  await expect(button(host, 'Пас')).toBeEnabled()
+  await expect(guest.getByRole('log')).toContainText('Обмен фишек')
+  const after = await rack(guest)
+  await guest.reload()
+  await expect(hand(guest)).toHaveCount(65)
+  expect(await rack(guest)).toEqual(after)
+  await expect(guest.getByText('Осталось фишек').locator('strong')).toHaveText('1')
+  await guest.close()
 })
 
 test('новый профиль копирует выбранное поле и сохраняет правки после ошибки имени', async ({ page }) => {
@@ -356,7 +493,7 @@ test('ошибки загрузки профилей и шаблона можн�
 test('профили и избранное принадлежат игроку, ошибки сохраняют текущую комнату', async ({ page, browser, baseURL }) => {
   await register(page)
   const game = await gameRequests(page)
-  const field = { width: 3, height: 2, prices: [[1, 0], [3, 4], [2, 0]] }
+  const field = { width: 3, height: 2, prices: [[1, 0], [3, 4], [2, 0]], hand_size: 8, joker_scoring: 2, player_count: 2 }
   const saved = await (await game('save-profile', { ...field, name: '  Мини  ' })).json()
   const id = saved.saved_profile_id
   expect(id).toBeGreaterThan(0)
@@ -442,12 +579,14 @@ test('настройка прямоугольного поля и бонусы �
   const create = button(host, 'Создать с этим полем')
   await expect(create).toBeEnabled()
   await expect(cell(host, 0, 0)).toHaveAttribute('data-bonus', '4')
+  await handSize(host).fill('10')
   await capture(host, 'field-editor')
   await button(host, 'Обычная клетка').click()
   await cell(host, 0, 0).click()
   await expect(cell(host, 0, 0)).toHaveAttribute('data-bonus', '0')
   await button(host, 'Сбросить бонусы').click()
   await expect(cell(host, 0, 0)).toHaveAttribute('data-bonus', '4')
+  await expect(handSize(host)).toHaveValue('10')
   await host.getByLabel('Ширина').fill('0')
   await expect(create).toBeDisabled()
   await host.getByLabel('Ширина').fill('18')
@@ -474,12 +613,12 @@ test('настройка прямоугольного поля и бонусы �
   await button(guest, 'Обновить').click()
   for (const page of [host, guest]) {
     await room(page, nick).getByText('Войти').click()
-    await expect(button(page, 'Начать игру')).toBeVisible()
     await expect(cell(page, 16, 4)).toHaveAttribute('data-bonus', '4')
   }
+  await expectLobby(host, guest)
   await button(host, 'Начать игру').click()
   for (const page of [host, guest]) {
-    await expect(hand(page)).toHaveCount(7)
+    await expect(hand(page)).toHaveCount(10)
     await expect(page.locator('[data-x][data-y]')).toHaveCount(18 * 6)
     await expect(page.locator('[data-opening=true]')).toHaveCount(4)
     await expect(cell(page, 9, 3)).toHaveText('С2')
@@ -519,6 +658,8 @@ test('настройка прямоугольного поля и бонусы �
   for (const page of [host, guest]) {
     await expect(cell(page, 10, 3)).toHaveAttribute('data-state', 'placed')
     await expect(page.locator('[data-opening=true]')).toHaveCount(0)
+    await expect(hand(page)).toHaveCount(10)
+    await expect(page.getByText('Осталось фишек').locator('strong')).toHaveText('109')
     await expect(cell(page, 10, 3)).toHaveAttribute('data-points', String(top[1].points))
     await expect(page.locator('[aria-current=false] strong')).toHaveText(String(plain * 6))
   }
@@ -550,22 +691,224 @@ test('прямая ссылка создателя открывает комна
   await expect(page).toHaveURL(/\/games$/)
 })
 
-async function joinTogether(host: Page, guest: Page) {
+async function joinTogether(host: Page, guest: Page, tiles?: number) {
   const { nick } = await register(host)
   await register(guest)
-  await createDefault(host)
+  await createDefault(host, tiles)
   await room(host, nick).getByText('Войти').click()
   await button(guest, 'Обновить').click()
   await room(guest, nick).getByText('Войти').click()
-  for (const player of [host, guest]) await expect(button(player, 'Начать игру')).toBeVisible()
+  await expectLobby(host, guest)
   return { nick, game_id: Number(host.url().split('/').at(-1)) }
+}
+
+test('перетаскивание фишек между рукой и полем сохраняет черновик до отправки', async ({ page: host, browser, baseURL }) => {
+  const guest = await browser.newPage({ baseURL })
+  const placements: number[][][] = []
+  host.on('websocket', socket => {
+    if (socket.url().endsWith('/ws')) socket.on('framesent', ({ payload }) => {
+      const command = JSON.parse(String(payload))
+      if (command.action === 'place') placements.push(command.coordinates)
+    })
+  })
+  await joinTogether(host, guest)
+  await button(host, 'Начать игру').click()
+  await expect(hand(host)).toHaveCount(7)
+  const { valid: [a, b] } = await openingTiles(host, guest)
+  const first = hand(host).nth(a.index)
+  const second = hand(host).nth(b.index)
+  const center = cell(host, 7, 7)
+  const right = cell(host, 8, 7)
+  const below = cell(host, 7, 8)
+
+  await second.click()
+  await first.dragTo(center)
+  await expect(center).toHaveText(a.letter)
+  await expect(first).toBeDisabled()
+  await expect(second).toHaveAttribute('aria-pressed', 'false')
+  await second.dragTo(center)
+  await center.dragTo(host.getByRole('heading', { level: 1 }))
+  await expect(center).toHaveAttribute('data-state', 'pending')
+  await expect(second).toBeEnabled()
+
+  await center.hover()
+  await host.mouse.down()
+  await right.hover()
+  await expect(right).toHaveAttribute('data-drop-target', '')
+  await capture(host, 'drag-preview')
+  await host.keyboard.press('Escape')
+  await host.mouse.up()
+  await expect(host.locator('[data-dragging], [data-drop-target]')).toHaveCount(0)
+  await expect(center).toHaveText(a.letter)
+  expect(placements).toEqual([[[7, 7]]])
+
+  await center.dragTo(below)
+  await expect(center).toHaveAttribute('data-state', 'empty')
+  await expect(below).toHaveText(a.letter)
+  await below.dragTo(first, { force: true })
+  await expect(first).toBeEnabled()
+  await expect(score(host)).toHaveText('—')
+  await first.click()
+  await center.click()
+  await second.dragTo(cell(host, 8, 8))
+  await expect(host.getByRole('alert')).toContainText('в один ряд')
+  await cell(host, 8, 8).dragTo(center)
+  await cell(host, 8, 8).dragTo(right)
+  await expect(button(host, 'Отправить слово')).toBeEnabled()
+  await expect(score(host)).toHaveText(String(2 * (a.points + b.points)))
+  await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'empty')
+  expect(placements).toEqual([[[7, 7]], [[7, 8]], [], [[7, 7]], [[7, 7], [8, 8]], [[7, 7], [8, 7]]])
+  await button(host, 'Отправить слово').click()
+  await expect(button(guest, 'Пас')).toBeEnabled()
+  await cell(guest, 7, 7).dragTo(cell(guest, 7, 8), { force: true })
+  await hand(guest).first().dragTo(cell(guest, 7, 7), { force: true })
+  await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'placed')
+  await expect(guest.locator('[data-state=pending]')).toHaveCount(0)
+  await expect(guest.getByRole('dialog')).toHaveCount(0)
+  await guest.close()
+})
+
+test('перетаскивание пальцем, отмена и обычные касания', async ({ page: guest, browser, browserName, baseURL }) => {
+  test.skip(browserName !== 'chromium', 'Нативные жесты через CDP доступны в Chromium')
+  const host = await browser.newPage({ baseURL, viewport: phone, hasTouch: true, isMobile: true })
+  await joinTogether(host, guest, 65)
+  await button(host, 'Начать игру').tap()
+  await expect(hand(host)).toHaveCount(65)
+  const group = host.getByRole('group', { name: 'Ваши фишки' })
+  const tile = (await rack(host)).slice(14, 21).find(tile => tile.letter !== '*')!
+  const source = hand(host).nth(tile.index)
+  const center = cell(host, 7, 7)
+  const right = cell(host, 8, 7)
+  const session = await host.context().newCDPSession(host)
+  async function point(locator: Locator) {
+    const box = (await locator.boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  async function drag(from: Locator, to: Locator, cancel = false) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await point(from)] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [await point(to)] })
+    await session.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] })
+  }
+  await drag(hand(host).nth(17), hand(host).nth(10))
+  expect(await group.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await expect(group.locator('[aria-pressed=true]')).toHaveCount(0)
+  await drag(source, center)
+  await expect(center).toHaveText(tile.letter)
+  await drag(center, right, true)
+  await expect(center).toHaveText(tile.letter)
+  await drag(center, right)
+  await expect(right).toHaveText(tile.letter)
+  await drag(right, group)
+  await expect(host.locator('[data-state=pending]')).toHaveCount(0)
+  await source.tap()
+  await center.tap()
+  await expect(center).toHaveText(tile.letter)
+  await center.tap()
+  await expect(source).toBeEnabled()
+  await host.close()
+})
+
+for (const mode of [1, 2] as const) {
+  const label = mode === 1 ? 'Как у буквы' : 'Всегда 0 очков'
+  test('джокер сохраняет букву и очки после перезагрузки и отправки · ' + label, async ({ page, browser, baseURL }) => {
+    const guest = await browser.newPage({ baseURL })
+    await playJoker(page, guest, mode)
+    await guest.close()
+  })
+}
+
+async function playJoker(host: Page, guest: Page, mode: 1 | 2) {
+  const { nick } = await register(host)
+  await register(guest)
+  // Deal 130 of 131 tiles so at least one player is guaranteed a joker.
+  await button(host, 'Настройки игры по умолчанию').click()
+  await button(host, 'Новый профиль').click()
+  await host.getByLabel('Название профиля').fill('Джокеры')
+  await handSize(host).fill('65')
+  await expect(jokerScoring(host)).toHaveValue('1')
+  if (mode === 2) await jokerScoring(host).selectOption('2')
+  await button(host, 'Сохранить профиль').click()
+  await expect(profile(host).locator('option:checked')).toContainText('Джокеры')
+  const id = await profile(host).inputValue()
+  await button(host, 'Закрыть').click()
+  await button(host, 'Создать игру').click()
+  await profile(host).selectOption(id)
+  await expect(jokerScoring(host)).toHaveValue(String(mode))
+  await button(host, 'Создать с этим полем').click()
+  await room(host, nick).getByText('Войти').click()
+  await button(guest, 'Обновить').click()
+  await room(guest, nick).getByText('Войти').click()
+  await expectLobby(host, guest)
+  await button(host, 'Начать игру').click()
+  for (const page of [host, guest]) await expect(hand(page)).toHaveCount(65)
+
+  const hostHasJoker = (await rack(host)).some(tile => tile.letter === '*')
+  const [player, other] = hostHasJoker ? [host, guest] : [guest, host]
+  if (!hostHasJoker) await button(host, 'Пас').click()
+  await player.setViewportSize(phone)
+  const tiles = await rack(player)
+  const [assigned, real] = pairs(tiles).find(([a, b]) => a.letter !== b.letter)!
+  const value = mode === 1 ? assigned.points : 0
+  const total = String(2 * (value + real.points))
+  const joker = button(player, mode === 1 ? 'Джокер, очки за выбранную букву' : 'Джокер, 0 очков').first()
+  const center = cell(player, 7, 7)
+  const picker = player.getByRole('dialog', { name: 'Выберите букву для джокера' })
+  await expect(joker).toBeEnabled()
+  await joker.dragTo(center)
+  await expect(picker).toBeVisible()
+  await button(player, 'Ё').click()
+  const jokerPoints = mode === 1 ? '1' : '0'
+  await expect(center).toHaveAttribute('data-points', jokerPoints)
+  await center.dragTo(cell(player, 8, 7))
+  await expect(cell(player, 8, 7)).toHaveText('Ё')
+  await expect(cell(player, 8, 7)).toHaveAttribute('data-joker', 'true')
+  expect(await cell(player, 8, 7).getAttribute('data-points')).toBe(jokerPoints)
+  await cell(player, 8, 7).dragTo(player.getByRole('group', { name: 'Ваши фишки' }))
+  await expect(joker).toBeEnabled()
+  await joker.click()
+  await center.click()
+  await expect(picker).toBeVisible()
+  await expect(button(player, 'Ё')).toBeVisible()
+  await expect(button(player, assigned.letter)).toHaveAttribute('data-points', String(value))
+  await capture(player, 'joker-picker')
+  await player.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
+  await expect(center).toHaveAttribute('data-state', 'empty')
+  await center.click()
+  await button(player, assigned.letter).click()
+  await expect(center).toHaveText(assigned.letter)
+  await expect(center).toHaveAttribute('data-points', String(value))
+  await expect(joker).toBeDisabled()
+  await expect(hand(player).nth(assigned.index)).toBeEnabled()
+  await hand(player).nth(real.index).click()
+  await cell(player, 8, 7).click()
+  await expect(score(player)).toHaveText(total)
+  await player.reload()
+  await expect(score(player)).toHaveText(total)
+  await expect(joker).toBeDisabled()
+  await expect(hand(player).nth(assigned.index)).toBeEnabled()
+  await expect(center).toHaveAttribute('data-joker', 'true')
+  await expect(center).toHaveText(assigned.letter)
+  await expect(cell(other, 7, 7)).toHaveAttribute('data-state', 'empty')
+  await button(player, 'Отправить слово').click()
+  for (const page of [player, other]) {
+    await expect(cell(page, 7, 7)).toHaveAttribute('data-state', 'placed')
+    await expect(cell(page, 7, 7)).toHaveText(assigned.letter)
+    await expect(cell(page, 7, 7)).toHaveAttribute('data-joker', 'true')
+    await expect(cell(page, 7, 7)).toHaveAttribute('data-points', String(value))
+    await expect(page.locator('[aria-current=false] strong')).toHaveText(total)
+  }
 }
 
 test('обновление страницы в лобби и во время хода сохраняет партию', async ({ page: host, browser, baseURL }) => {
   const guest = await browser.newPage({ baseURL })
-  await joinTogether(host, guest)
-  await guest.reload()
-  await expect(button(guest, 'Начать игру')).toBeVisible()
+  const { game_id } = await joinTogether(host, guest)
+  const guestRequest = await gameRequests(guest)
+  const denied = await guestRequest('start', { game_id })
+  expect(denied.status()).toBe(400)
+  expect(await denied.text()).toBe('User is not host')
+  await Promise.all([host.reload(), guest.reload()])
+  await expectLobby(host, guest)
   await expect(host.getByRole('status')).toHaveText('Онлайн')
   await button(host, 'Начать игру').click()
   for (const player of [host, guest]) await expect(hand(player)).toHaveCount(7)
@@ -695,7 +1038,7 @@ test('партия вдвоём с отдельными сессиями на д
   const sockets: number[] = [0, 0]
   const players = [host, guest]
   players.forEach((page, index) => {
-    page.on('pageerror', error => errors.push(error.message))
+    page.on('pageerror', error => errors.push(error.stack ?? error.message))
     page.on('websocket', ws => { if (ws.url().endsWith('/ws')) sockets[index]++ })
   })
   const { nick } = await register(host)
@@ -705,8 +1048,8 @@ test('партия вдвоём с отдельными сессиями на д
   await expect(room(host, nick)).toBeVisible()
   await capture(host, 'games')
   await room(host, nick).getByText('Войти').click()
-  await button(host, 'Начать игру').click()
-  await expect(host.getByRole('alert')).toContainText('второго игрока')
+  await expect(button(host, 'Начать игру')).toBeDisabled()
+  await expect(host.getByText('Игроков: 1 из 2')).toBeVisible()
   await button(guest, 'Обновить').click()
   await expect(room(guest, nick)).toBeVisible()
   await capture(guest, 'games-mobile')
@@ -714,7 +1057,7 @@ test('партия вдвоём с отдельными сессиями на д
   await room(guest, nick).getByText('Завершить').click()
   await expect(guest.getByRole('alert')).toContainText('только создатель')
   await room(guest, nick).getByText('Войти').click()
-  await expect(button(guest, 'Начать игру')).toBeVisible()
+  await expectLobby(host, guest)
   await capture(guest, 'waiting-mobile')
   await button(host, 'Начать игру').click()
   for (const player of players) {

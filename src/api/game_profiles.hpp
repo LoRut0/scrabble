@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/Field.hpp"
+#include "game/GameSettings.hpp"
 #include <cstdint>
 #include <optional>
 #include <userver/formats/json/value.hpp>
@@ -19,7 +19,7 @@ class GameProfiles {
     int64_t Save(const userver::formats::json::Value &body) const;
     void SetFavorite(const userver::formats::json::Value &body) const;
     void Delete(const userver::formats::json::Value &body) const;
-    ScrabbleGame::Prices
+    ScrabbleGame::GameSettings
     ForGame(const userver::formats::json::Value &body) const;
 
   private:

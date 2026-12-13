@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/Field.hpp"
+#include "game/GameSettings.hpp"
 #include <userver/engine/condition_variable.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/serialize/to.hpp>
@@ -25,15 +25,6 @@
 #include <userver/engine/shared_mutex.hpp>
 #include <userver/formats/json.hpp>
 
-namespace ScrabbleGame {
-
-struct Tile {
-    char32_t letter;
-    int points;
-};
-
-} // namespace ScrabbleGame
-
 constexpr std::array<char32_t, 128> defaultTiles{
     {U'А', U'А', U'А', U'А', U'А', U'А', U'А', U'А', U'А', U'А', U'Б', U'Б',
      U'Б', U'В', U'В', U'В', U'В', U'В', U'Г', U'Г', U'Г', U'Д', U'Д', U'Д',
@@ -49,37 +40,20 @@ constexpr std::array<char32_t, 128> defaultTiles{
 
 namespace ScrabbleGame {
 
-using Letters = std::vector<std::vector<std::optional<char32_t>>>;
+// Keep the assigned letter and the physical tile distinct for the whole game.
+struct Tile {
+    char32_t letter;
+    bool joker = false;
+
+    char32_t HandLetter() const { return joker ? U'*' : letter; }
+    bool operator==(const Tile &) const = default;
+};
+
+using Letters = std::vector<std::vector<std::optional<Tile>>>;
 
 struct PlayerState {
     std::vector<char32_t> hand;
     int score = 0;
-};
-
-class Randomizer {
-    const int bag_size;
-    const int jokers_num;
-    int current_max;
-
-    std::mt19937 mt_random;
-
-  public:
-    Randomizer(const int &bag_size, const int &jokers_num);
-
-    /*
-     * @brief returns random number [0, bag_size)
-     */
-    int random_tile();
-    /*
-     * @brief return random number [0, bag_size-jokers_num)
-     */
-    int random_tile_wo_jokers();
-    /*
-     * @brief returns random number [0, bag_size-num_of_returns)
-     *
-     * @retval {int} -1 if num_of_returns >= bag_size
-     */
-    int decrement_random_tile();
 };
 
 struct GameState {
@@ -88,17 +62,12 @@ struct GameState {
 
     // max num of tiles in player hand
     const unsigned long TILES_MAX_IN_HAND;
+    const JokerScoring joker_scoring;
 
-    // coordinates of new_tiles in same order
+    // Coordinates and assigned tiles in the order sent by the player.
     std::vector<std::vector<int>> new_tiles_coordinates;
-    // new_letters that player tries to place
-    std::vector<char32_t> new_letters;
-    /*
-     * @brief score for new tiles
-     *
-     * @param {-1} new_letters placement is bad
-     * @param {>0} new_letters placement is good, and score for them is score
-     */
+    std::vector<Tile> new_tiles;
+    // A valid all-joker word can score zero. -1 means no valid placement.
     int score = -1;
 
     std::vector<PlayerState> playersState;
@@ -129,19 +98,17 @@ struct GameState {
     /*
      * @brief constructor of GameState
      *
-     * @param {tiles_max} max num of tiles in player hand
-     * @param {players_num} number of players
+     * @param settings Room rules fixed when the game is created.
      * @param {bag_size} number of tiles in bag
      * @param {jokers_num} number of jokers in bag
      * @param {default_tiles} array with all possible tiles with tiles necessary
      * frequency
      */
-    GameState(const int &tiles_max, const int &bag_size, const int &jokers_num,
-              const std::array<char32_t, 128> &default_tiles,
-              Prices prices = DefaultPrices());
+    GameState(GameSettings settings, const int &bag_size, const int &jokers_num,
+              const std::array<char32_t, 128> &default_tiles);
 
   private:
-    Randomizer randomizer;
+    std::mt19937 randomizer{std::random_device{}()};
     /*
      * @brief fills players bags with tiles, used in initializer
      */
@@ -160,26 +127,24 @@ class ScrabbleGame {
     /*
      * @brief Creates new game instance with default values
      *
-     * @param prices Validated, nonempty rectangular matrix of bonus codes.
-     * @param {tiles_max} max num of tiles in player hand, def=7, recomended >=
-     * 7
-     * @param {players_num} num of players, def=2, must be >= 2
+     * @param settings Validated board layout and room rules, including player count.
      * @param {bag_size} how much letters in bag
      * @param {jokers_num} how much jokers in bag
      * @param {default_tiles} array with all possible tiles with tiles necessary
      * frequency
      */
     ScrabbleGame(std::function<bool(const std::u32string &word)> word_checker,
-                 Prices prices = DefaultPrices(),
-                 const int &tiles_max = 7, const int &players_num = 2,
-                 const int &bag_size = 131, const int &jokers_num = 3,
+                 GameSettings settings = {},
+                 const int &bag_size = kBagSize, const int &jokers_num = 3,
                  const std::array<char32_t, 128> &default_tiles = defaultTiles);
 
     /*
      * @brief Tries to place a word on board (validates a pending placement)
      *
      * @param {coordinates} vector{{x,y}, ...} where Tiles placed
-     * @param {tiles} vector of letters of word
+     * @param letters Assigned letters in coordinate order.
+     * @param joker_indices Use a joker at these positions even when a matching
+     *        letter is available. Other positions prefer an exact match.
      *
      * @note on success state_.score holds the score for the pending placement;
      *       on any failure state_.score is left at -1
@@ -188,7 +153,8 @@ class ScrabbleGame {
      *         (never throws, so callers can report it directly)
      */
     std::string TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
-                              std::vector<char32_t> &&tiles);
+                              const std::vector<char32_t> &letters,
+                              const std::vector<int> &joker_indices = {});
 
     /*
      * @brief Places tiles on board if possible
@@ -214,7 +180,7 @@ class ScrabbleGame {
     /*
      * @brief returns max players number
      */
-    int get_players_max();
+    int get_players_max() const { return players_max_; }
 
     /*
      * @brief checks if player joined a game

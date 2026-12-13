@@ -54,7 +54,7 @@ test('повторная авторизация восстанавливает �
     { nick: guest.nick, connected: false },
   ])
   const hand = initial.private.hand
-  const letter = hand[0]
+  const letter = hand.find((tile: string) => tile !== '*')
   expect(await first.command('place', { coordinates: [[2, 3]], letters: letter }))
     .toEqual({ error: 'No word formed' })
   await first.close()

@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
 import { errorText, getFieldTemplate, messageFor } from '../../shared/api'
-import { bonuses, MAX_SIZE, type Field } from '../../shared/field'
+import {
+  bonuses, changedRules, handSizeSchema, jokerScoringLabels, jokerScoringSchema, maxHandSize, MAX_SIZE, MIN_HAND_SIZE,
+  playerCounts, playerCountSchema, type Field, type GameRules,
+} from '../../shared/field'
 import { FieldGrid } from '../../shared/FieldGrid'
 import fieldStyles from '../../shared/field.module.css'
 import ui from '../../shared/ui.module.css'
@@ -9,9 +12,9 @@ import styles from './FieldEditor.module.css'
 
 type Props = {
   token: string
-  initial: Field
+  initial: GameRules
   busy: boolean
-  children: (field: Field | null, changed: boolean) => ReactNode
+  children: (rules: GameRules | null, changes: Partial<GameRules> | null) => ReactNode
 }
 
 function validLength(value: number) {
@@ -21,6 +24,9 @@ function validLength(value: number) {
 export function FieldEditor({ token, initial, busy, children }: Props) {
   const [widthInput, setWidth] = useState(String(initial.width))
   const [heightInput, setHeight] = useState(String(initial.height))
+  const [playerCount, setPlayerCount] = useState(initial.player_count)
+  const [handInput, setHand] = useState(String(initial.hand_size))
+  const [jokerScoring, setJokerScoring] = useState(initial.joker_scoring)
   const [brush, setBrush] = useState(1)
   const [edits, setEdits] = useState<Record<string, number>>({})
   const [useInitial, setUseInitial] = useState(true)
@@ -29,6 +35,9 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
   const [loadError, setLoadError] = useState('')
   const width = Number(widthInput)
   const height = Number(heightInput)
+  const handLimit = maxHandSize(playerCount)
+  const handSize = Number(handInput)
+  const validHand = handSizeSchema.safeParse(handSize).success && handSize <= handLimit
   const valid = validLength(width) && validLength(height)
 
   // Standard bonuses keep their coordinates, so a larger template can be cropped.
@@ -56,8 +65,8 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
     ? template.prices.slice(0, width).map((column, x) =>
         column.slice(0, height).map((code, y) => edits[x + ',' + y] ?? saved[x]?.[y] ?? code))
     : null
-  const changed = !prices || width !== initial.width || height !== initial.height
-    || prices.some((column, x) => column.some((code, y) => code !== initial.prices[x][y]))
+  const rules = prices && validHand
+    ? { width, height, prices, player_count: playerCount, hand_size: handSize, joker_scoring: jokerScoring } : null
   const ready = !!prices && !busy
   const loading = needsTemplate && !loadError
 
@@ -76,8 +85,33 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
                 value={heightInput} onChange={event => setHeight(event.target.value)} disabled={busy}
                 aria-invalid={!validLength(height)} />
             </label>
+            <label className={styles.fullWidth}>Количество игроков
+              <select value={playerCount} disabled={busy}
+                onChange={event => setPlayerCount(playerCountSchema.parse(Number(event.target.value)))}>
+                {playerCounts.map(count => <option key={count} value={count}>{count}</option>)}
+              </select>
+            </label>
+            <div className={styles.fullWidth}>
+              <span className={styles.range}>{MIN_HAND_SIZE}–{handLimit}</span>
+              <label>Фишек на руке
+                <input type="number" inputMode="numeric" min={MIN_HAND_SIZE} max={handLimit} required
+                  value={handInput} onChange={event => setHand(event.target.value)} disabled={busy}
+                  aria-invalid={!validHand} />
+              </label>
+            </div>
+            <label className={styles.fullWidth}>Очки за джокера
+              <select value={jokerScoring} disabled={busy}
+                onChange={event => setJokerScoring(jokerScoringSchema.parse(Number(event.target.value)))}>
+                {Object.entries(jokerScoringLabels).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
           </div>
           {!valid && <p role="alert" className={ui.error}>{messageFor('Invalid field dimensions')}</p>}
+          {!validHand && (
+            <p role="alert" className={ui.error}>Укажите целое число фишек от {MIN_HAND_SIZE} до {handLimit}.</p>
+          )}
           <p>Выберите бонус и нажмите на клетку поля.</p>
           <div role="group" aria-label="Бонус клетки" className={styles.palette}>
             {bonuses.map(({ label, short }, code) => (
@@ -108,7 +142,7 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
           {loading && <span role="status" className={styles.loading}>Загрузка поля…</span>}
         </div>
       </div>
-      {children(prices ? { width, height, prices } : null, changed)}
+      {children(rules, rules && changedRules(initial, rules))}
     </>
   )
 }

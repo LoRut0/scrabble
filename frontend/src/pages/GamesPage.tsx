@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, LayoutGrid, Plus, RefreshCw, SlidersHorizontal, UsersRound } from 'lucide-react'
+import { ArrowRight, Layers, LayoutGrid, Plus, RefreshCw, SlidersHorizontal, UsersRound } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { errorText, listRooms, updateRoom, type Room, type RoomAction, type Session } from '../shared/api'
 import { Header } from '../shared/Header'
 import { GameSettingsDialog } from '../features/game/GameSettingsDialog'
+import { jokerScoringLabels } from '../shared/field'
 import ui from '../shared/ui.module.css'
 import styles from './Lobby.module.css'
 
@@ -99,10 +100,12 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
               <div className={styles.details}>
                 <h3>Игра №{room.game_id}</h3>
                 <span>Хост: {room.host_user_name}</span>
-                <span><UsersRound size={15} />Игроков: {room.num_of_users}</span>
+                <span><UsersRound size={15} />Игроков: {room.num_of_users} из {room.player_count}</span>
                 {room.width && room.height && (
                   <span><LayoutGrid size={15} />Поле {room.width} × {room.height}</span>
                 )}
+                <span><Layers size={15} />Фишек на руке · {room.hand_size}</span>
+                <span>Джокер · {jokerScoringLabels[room.joker_scoring]}</span>
               </div>
               <div className={styles.actions}>
                 <button className={ui.danger} disabled={busy || loading}

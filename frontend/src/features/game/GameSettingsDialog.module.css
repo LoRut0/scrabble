@@ -59,6 +59,19 @@
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+@media (min-height: 540px) {
+  .dialog[data-preview=false]:has(.actions) {
+    padding-bottom: 0;
+    scroll-padding-bottom: 90px;
+  }
+  .dialog[data-preview=false] .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-block: 12px 16px;
+    background: white;
+  }
+}
 .summary {
   justify-content: space-between;
   gap: 4px 12px;
@@ -78,6 +91,7 @@
   max-width: 360px;
   margin: 16px auto;
 }
+.rule { text-align: center; margin: 10px 0 0; font-size: 14px; font-weight: 700; }
 @media (max-width: 660px) {
   .heading h2 { font-size: 18px; }
   .profile > button { width: 100%; }
