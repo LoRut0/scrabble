@@ -1,0 +1,74 @@
+.board {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 1;
+  grid-auto-rows: 1fr;
+  gap: 1px;
+  padding: 1px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #c6d1de;
+  container-type: inline-size;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cell, .tile {
+  display: grid;
+  place-items: center;
+  font-size: 3.8cqi;
+  font-weight: 800;
+  line-height: 1;
+}
+.cell {
+  min-width: 0;
+  min-height: 0;
+  background: #fffefa;
+  transition: background .12s;
+}
+.cell:has(svg) { background: #ffedbe; color: #c68723; }
+.cell[aria-disabled=true] { cursor: default; }
+.cell:focus-visible { outline-offset: -3px; z-index: 1; }
+.cell[data-state=placed], .tile {
+  color: #483423;
+  background: linear-gradient(145deg, #fff4d5, #ffe2a6);
+  box-shadow: inset 0 -2px 0 #d9b874;
+}
+.cell[data-state=pending] {
+  background: #c1f0cf;
+  color: #104b35;
+  box-shadow: inset 0 0 0 2px #38956b;
+}
+.rack {
+  display: flex;
+  justify-content: center;
+  gap: 1.6%;
+  width: min(100%, 450px);
+  margin: 0 auto;
+  container-type: inline-size;
+}
+.tile {
+  width: 12.9%;
+  aspect-ratio: 1;
+  border-radius: 16%;
+  border: 1px solid #e1be73;
+  font-size: 6.4cqi;
+  transition: transform .12s;
+}
+.tile[data-used=true] { opacity: .4; }
+.tile[aria-pressed=true] {
+  color: white;
+  border-color: var(--blue-dark);
+  background: var(--blue);
+  box-shadow: inset 0 -2px 0 var(--blue-dark);
+  transform: translateY(-4px);
+}
+.tile[data-swap=true][aria-pressed=true] {
+  background: #ffb638;
+  color: #463112;
+  border-color: #dd9426;
+  box-shadow: inset 0 -2px 0 #dd9426;
+}
+@media (hover: hover) {
+  .cell[data-state=empty][aria-disabled=false]:hover { background: #e2ecff; }
+  .tile:enabled:hover { transform: translateY(-4px); }
+}

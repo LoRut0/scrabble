@@ -22,9 +22,11 @@ void StorageClient::new_room(std::shared_ptr<GameRoom> new_room) {
 }
 
 bool StorageClient::delete_room(const u_int64_t &game_id, const int &user_id) {
-    if (get_game_room(game_id)->check_for_user(user_id) != 0)
+    const std::lock_guard<engine::SharedMutex> lock(shared_mutex_);
+    auto room = umap.find(game_id);
+    if (room == umap.end() || room->second->check_for_user(user_id) != 0)
         return false;
-    umap.erase(game_id);
+    umap.erase(room);
     return true;
 }
 

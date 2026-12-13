@@ -1,0 +1,105 @@
+# Scrabble Online — контекст для агента
+
+Многопользовательская игра на русском языке. Сервер на C++20 и userver управляет
+партией. Браузерный клиент на React и TypeScript общается с ним через HTTP
+и WebSocket. Vite собирает статику для Nginx. SQLite хранит аккаунты, токены и записи о комнатах.
+
+## С чего начать
+
+1. Работай в [корне проекта](/Users/lorut0/git/scrabble). Исходный репозиторий — [LoRut0/scrabble](https://github.com/LoRut0/scrabble).
+2. Посмотри `git status --short --branch` и `git diff`. Учитывай новые файлы, которых ещё нет в Git. Сохраняй существующие изменения.
+3. Выбери нужный участок в таблице ниже. Список компилируемых исходников смотри в [CMakeLists.txt](/Users/lorut0/git/scrabble/src/CMakeLists.txt). Старая схема каталогов в README и планы рефакторинга местами расходятся с кодом.
+
+## Договорённости с пользователем
+
+- В этом проекте можно собирать и тестировать без отдельного подтверждения. Перед запуском кратко сообщи, что собираешься выполнить.
+- Без прямой команды не регенерируй `compile_commands.json`. Цели `build`, `new` и `build_asan` в [Makefile](/Users/lorut0/git/scrabble/Makefile) включают его генерацию. В Docker-сборке она отключена.
+- Оставляй изменения локально. Коммиты и push выполняй только по явной просьбе пользователя.
+- В ответах используй Markdown-ссылки с абсолютными путями. Для конкретного места добавляй номер строки с единицы, например [регистрация обработчиков](/Users/lorut0/git/scrabble/src/main.cpp:17).
+
+## Где менять код
+
+| Задача | Точки входа |
+|---|---|
+| Запуск сервера, маршруты и компоненты | [main.cpp](/Users/lorut0/git/scrabble/src/main.cpp), [static_config.yaml](/Users/lorut0/git/scrabble/static_config.yaml) |
+| Регистрация, вход, создание и поиск комнат | [http.cpp](/Users/lorut0/git/scrabble/src/api/http.cpp), [схема SQLite](/Users/lorut0/git/scrabble/sqlite/users_1.sql), [HTTP-клиент](/Users/lorut0/git/scrabble/frontend/src/shared/api.ts) |
+| WebSocket, авторизация соединения, чтение и отправка кадров | [websocket.cpp](/Users/lorut0/git/scrabble/src/api/websocket.cpp), [useGameSocket](/Users/lorut0/git/scrabble/frontend/src/features/game/useGameSocket.ts), [протокол](/Users/lorut0/git/scrabble/frontend/src/features/game/protocol.ts) |
+| Комнаты, состав игроков, очереди сообщений | [GameStorage.cpp](/Users/lorut0/git/scrabble/src/session/GameStorage.cpp), [GameRoom.cpp](/Users/lorut0/git/scrabble/src/session/GameRoom.cpp), [PlayerSession.cpp](/Users/lorut0/git/scrabble/src/session/PlayerSession.cpp) |
+| Правила, поле, фишки и очки | [ScrabbleGame.hpp](/Users/lorut0/git/scrabble/src/game/ScrabbleGame.hpp), [ScrabbleGame.cpp](/Users/lorut0/git/scrabble/src/game/ScrabbleGame.cpp) |
+| Автономный словарь OpenCorpora | [импорт и проверка](/Users/lorut0/git/scrabble/dictionary/README.md), [импортёр](/Users/lorut0/git/scrabble/dictionary/import_opencorpora.py), [схема](/Users/lorut0/git/scrabble/sqlite/dictionary.sql), [C++ API](/Users/lorut0/git/scrabble/src/dictionary/Dictionary.hpp) |
+| Страницы и оформление | [React Router](/Users/lorut0/git/scrabble/frontend/src/app/App.tsx), [страницы и CSS Modules](/Users/lorut0/git/scrabble/frontend/src/pages), [игровая комната](/Users/lorut0/git/scrabble/frontend/src/pages/GameRoomPage.tsx), [состояние хода](/Users/lorut0/git/scrabble/frontend/src/features/game/gameReducer.ts) |
+| Сборка, сеть и данные | [compose.yaml](/Users/lorut0/git/scrabble/compose.yaml), [Dockerfile](/Users/lorut0/git/scrabble/docker/Dockerfile), [nginx.conf](/Users/lorut0/git/scrabble/docker/nginx.conf), [инициализация SQLite](/Users/lorut0/git/scrabble/docker/sql_create_table.sh) |
+
+## Запуск и диагностика
+
+Выполняй команды из корня. На этом Mac установлен Docker CLI с Colima.
+Если Docker недоступен, проверь `colima status` и при необходимости выполни
+`colima start`. Образ userver v2.15 требует `linux/amd64`, на Apple Silicon
+используется Rosetta. Параметры первого запуска есть в [README](/Users/lorut0/git/scrabble/README.md:13).
+
+```sh
+docker compose ps
+docker compose up -d --build --wait
+curl -fsS -o /dev/null -w '%{http_code}\n' http://localhost:8080/ping
+docker compose logs --tail 80 backend frontend
+```
+
+- Открой [главную страницу](http://localhost:8080) и [проверь готовность сервера](http://localhost:8080/ping). Оба запроса должны вернуть HTTP 200. Внешний порт задаёт `SCRABBLE_PORT`.
+- Nginx раздаёт собранный SPA, для маршрутов React Router возвращает точку входа и проксирует API и WebSocket на `backend:8080`. После правок клиента при работающем сервере выполни `docker compose up -d --no-deps --build --wait frontend`. После правок Nginx выполни `docker compose restart frontend`.
+- Для разработки с Vite нужны Node.js 24 и npm. Выполни `npm --prefix frontend ci` и `npm --prefix frontend run dev`. По умолчанию [Vite](/Users/lorut0/git/scrabble/frontend/vite.config.ts) проксирует запросы на `http://127.0.0.1:8080`. Другой адрес задаётся в `SCRABBLE_API`.
+- Код C++, конфигурация userver и схема SQLite входят в образ. Для их обновления используй команду сборки выше. Инициализация применяет схему только к новой или пустой базе. Изменения существующей схемы требуют миграции.
+- `docker compose down` останавливает проект с сохранением тома SQLite. Флаг `--volumes` удаляет данные. Перезапуск сервера завершает активные партии, так как поле и очереди хранятся в памяти.
+
+## Как связаны клиент и сервер
+
+1. `POST /reg` принимает `email`, `nick`, `passwd` и при успехе возвращает пустое тело. Затем `POST /login` принимает `login` (ник или email) и `passwd`, возвращает токен текстом. Клиент хранит `auth_token` и `user_nick` в `localStorage`.
+2. `POST /game` принимает JSON с `token` и `action`. Для `list` и `create` этого достаточно. Для `join`, `start`, `end` нужен числовой `game_id`. Список комнат приходит в `game_info_list`.
+3. После входа в комнату клиент открывает `/ws`. Первый текстовый кадр — `{"token":"…","game_id":42}`, следующий — `{"action":"state"}`. Игровые действия — `place` с `coordinates` и `letters`, `submit`, `pass`, `change` с `tiles`. Завершение комнаты реализовано через HTTP. Обработчик WS `end` пока пуст.
+4. До старта приходит `{"ongoing":false}`. Во время партии `GameRoom` формирует общее состояние `public` и отдельное `private` для каждого игрока. Индексы поля идут в порядке `[x][y]`. Право хода определяется наличием `private.pending_score`, включая нулевое значение. Сохраняй приватность `private.hand`.
+
+При изменении протокола проверяй и сервер, и клиент. Не держи блокировку
+комнаты во время [ожидания сообщения](/Users/lorut0/git/scrabble/src/session/GameRoom.cpp:36). Иначе подключение второго игрока и старт могут зависнуть.
+
+## Проверки и ограничения
+
+**Изолируй тестовую базу.** [Фикстура pytest](/Users/lorut0/git/scrabble/tests/conftest.py:12)
+удаляет существующий файл SQLite перед созданием схемы. Путь совпадает с путём
+рабочей базы в контейнере. Для [тестов API](/Users/lorut0/git/scrabble/tests/test_api.py)
+нужны отдельная база и сборка с testsuite. В обычном образе testsuite отключена.
+
+Сборка клиента с проверкой типов — `npm --prefix frontend run build`, Vitest — `npm --prefix frontend test`.
+Для [Playwright](/Users/lorut0/git/scrabble/frontend/e2e/game.spec.ts) подними второй Compose-проект с отдельным томом
+и портом. При первом запуске установи браузер командой `(cd frontend && npx playwright install chromium --only-shell)`.
+Команду остановки выполни после проверки.
+
+```sh
+SCRABBLE_PORT=18080 docker compose -p scrabble-check up -d --build --wait
+npm --prefix frontend run test:e2e
+# После проверки
+SCRABBLE_PORT=18080 docker compose -p scrabble-check down
+```
+
+Открой [тестовый экземпляр](http://localhost:18080) в обычном и приватном окнах,
+чтобы разделить `localStorage`. Зарегистрируй два аккаунта. Первый игрок создаёт
+комнату и нажимает «Войти». Второй обновляет список и входит в неё.
+Нажми «Начать игру», проверь поле 15×15 и по 7 фишек. Сделай по пасу от каждого
+игрока, размести две буквы и подтверди ход. Сверь поле, очки и очередь хода в обоих окнах.
+
+- Сейчас для старта нужны два игрока. Выход или обновление страницы одним игроком закрывает комнату для обоих. Переподключение к партии не реализовано.
+- [Проверка слов](/Users/lorut0/git/scrabble/src/api/http.cpp:511) пока принимает любое слово. Словарь к партии не подключён.
+- Библиотека `scrabble_dictionary` собирается отдельно. Данные в [каталоге словаря](/Users/lorut0/git/scrabble/dictionary/data) исключены из Git. Для будущей интеграции загружай один `Dictionary` на версию словаря и передавай `WordChecker` с правилами комнаты в конструктор игры.
+
+## Контекст для следующей сессии
+
+**13 декабря 2026.** Локальная сборка Compose прошла проверку в Chromium по сценарию
+выше. После перезапуска сервера удалось войти в прежний аккаунт и создать новую
+комнату. На момент проверки изменения Docker и интеграции клиента с сервером оставались
+незакоммиченными. Текущее состояние сверяй через `git status` и `docker compose ps`.
+
+Здесь можно оставить краткую запись о незавершённой работе. При изменении
+архитектуры или команд обновляй соответствующий раздел выше. Не записывай пароли и токены.
+
+- **Цель и критерий готовности** —
+- **Принятые решения и причины** —
+- **Что изменено и проверено** —
+- **Что осталось и с чего продолжить** —

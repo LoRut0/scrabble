@@ -1,0 +1,103 @@
+import { useEffect, useState } from 'react'
+import { ArrowRight, LayoutGrid, Plus, RefreshCw, UsersRound } from 'lucide-react'
+import { useNavigate } from 'react-router'
+import { errorText, listRooms, updateRoom, type Room, type RoomAction, type Session } from '../shared/api'
+import { Header } from '../shared/Header'
+import ui from '../shared/ui.module.css'
+import styles from './Lobby.module.css'
+
+export function GamesPage({ session, onLogout }: { session: Session; onLogout: () => void }) {
+  const navigate = useNavigate()
+  const [rooms, setRooms] = useState<Room[]>([])
+  const [refresh, setRefresh] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    setError('')
+    listRooms(session.token, controller.signal)
+      .then(setRooms)
+      .catch(reason => {
+        if (!controller.signal.aborted) setError(errorText(reason))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [session.token, refresh])
+
+  async function act(request: RoomAction) {
+    if (request.action === 'end' && !window.confirm('Завершить игру №' + request.game_id + '?')) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const id = await updateRoom(session.token, request)
+      if (request.action === 'join') {
+        navigate('/games/' + id)
+        return
+      }
+      setNotice('Игра №' + id + (request.action === 'create' ? ' создана. Нажмите «Войти».' : ' завершена.'))
+      setRefresh(count => count + 1)
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <title>Игры | Scrabble</title>
+      <Header nick={session.nick} onLogout={onLogout} />
+      <main className={styles.main}>
+        <div className={styles.heading}>
+          <h1>Игры</h1>
+          <button className={ui.primary} onClick={() => act({ action: 'create' })} disabled={busy || loading}>
+            <Plus size={19} />Создать игру
+          </button>
+        </div>
+        <section className={ui.panel} aria-busy={loading}>
+          <div className={styles.row}>
+            <h2>Доступные игры</h2>
+            <button className={styles.refresh} disabled={busy || loading} onClick={() => {
+              setNotice('')
+              setRefresh(count => count + 1)
+            }}>
+              <RefreshCw size={16} />Обновить
+            </button>
+          </div>
+          {error && <p className={ui.error} role="alert">{error}</p>}
+          {notice && <p className={ui.notice} role="status">{notice}</p>}
+          {!rooms.length && !error && (
+            <div className={styles.empty}>
+              <LayoutGrid size={34} strokeWidth={1.6} />
+              <p>{loading ? 'Загрузка…' : 'Пока нет доступных игр.'}</p>
+            </div>
+          )}
+          {rooms.map(room => (
+            <article key={room.game_id} className={styles.row}>
+              <div className={styles.details}>
+                <h3>Игра №{room.game_id}</h3>
+                <span>Хост: {room.host_user_name}</span>
+                <span><UsersRound size={15} />Игроков: {room.num_of_users}</span>
+              </div>
+              <div className={styles.actions}>
+                <button className={ui.danger} disabled={busy || loading}
+                  onClick={() => act({ action: 'end', game_id: room.game_id })}>Завершить</button>
+                <button className={ui.primary} disabled={busy || loading}
+                  onClick={() => act({ action: 'join', game_id: room.game_id })}>
+                  Войти<ArrowRight size={17} />
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      </main>
+    </>
+  )
+}

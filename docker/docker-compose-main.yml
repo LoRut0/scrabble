@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: scryablya
     image: scryablya:latest
     container_name: scryablya-app
     ports:

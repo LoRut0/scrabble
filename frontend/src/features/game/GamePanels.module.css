@@ -1,0 +1,51 @@
+.history, .players, .controls { min-width: 0; padding: 18px; border-radius: 16px; }
+.history { grid-area: history; }
+.players { grid-area: players; }
+.controls { grid-area: controls; display: grid; gap: 10px; }
+.history h2, .players h2 { display: flex; align-items: center; gap: 8px; }
+.history h2 svg, .players h2 svg { color: var(--muted); }
+
+.log {
+  margin-top: 12px;
+  max-height: min(60vh, 560px);
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+.log p { border-top: 1px solid #e8ecf5; padding: 12px 0; overflow-wrap: anywhere; }
+.log p:last-child { padding-bottom: 0; }
+
+.list { display: grid; gap: 8px; margin: 14px 0; }
+.player, .count { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px; }
+.player { background: #f3f6fc; border-radius: 10px; padding: 10px 12px; font-weight: 700; }
+.player[aria-current=true] { background: #e5f7ef; color: var(--green); }
+.player[aria-current=true] span::before { content: ''; display: inline-block; margin-right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #22a273; }
+.player strong { font-size: 20px; }
+.count { font-weight: 600; color: var(--muted); }
+.count strong { font-size: 17px; color: var(--ink); }
+.controls .count { margin-bottom: 6px; }
+.controls button { padding-inline: 8px; }
+
+@media (max-width: 960px) {
+  .history, .players, .controls { padding: 12px 14px; }
+  .players { display: flex; align-items: center; gap: 14px; }
+  .players h2 { display: none; }
+  .list { margin: 0; flex: 1; grid-template-columns: repeat(2, 1fr); }
+  .controls { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .controls .count { grid-column: 1 / -1; margin-bottom: 0; }
+  .log { max-height: 160px; }
+}
+@media (max-width: 540px) {
+  .player { padding: 6px 8px; font-size: 12px; }
+  .player strong { font-size: 16px; }
+  .players { gap: 8px; }
+  .players .count { flex-direction: column; font-size: 11px; gap: 0; }
+  .controls button { font-size: 13px; }
+  .players, .controls { padding: 10px; }
+}
+@media (max-width: 425px) {
+  .controls button svg { display: none; }
+  .players { display: grid; gap: 5px; }
+  .players .count { flex-direction: row; font-size: 12px; }
+  .players .count strong { font-size: 13px; }
+}

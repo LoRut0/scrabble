@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dictionary version="0.92" revision="1">
+  <lemmata>
+    <lemma id="1">
+      <l t="пила"><g v="NOUN"/></l>
+      <f t="пила"><g v="sing"/><g v="nomn"/></f>
+      <f t="пилы"><g v="sing"/><g v="gent"/></f>
+      <f t="пилы"><g v="plur"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="2">
+      <l t="ножницы"><g v="NOUN"/><g v="Pltm"/></l>
+      <f t="ножницы"><g v="plur"/><g v="nomn"/></f>
+      <f t="ножниц"><g v="plur"/><g v="gent"/></f>
+    </lemma>
+    <lemma id="3">
+      <l t="осёл"><g v="NOUN"/></l>
+      <f t="осёл"><g v="sing"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="4">
+      <l t="осел"><g v="VERB"/></l>
+      <f t="осел"><g v="past"/><g v="sing"/></f>
+    </lemma>
+    <lemma id="5">
+      <l t="ёлка"><g v="NOUN"/></l>
+      <f t="ёлка"><g v="sing"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="6">
+      <l t="роза"><g v="NOUN"/><g v="Name"/></l>
+      <f t="роза"><g v="sing"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="7">
+      <l t="роза"><g v="NOUN"/></l>
+      <f t="роза"><g v="sing"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="8">
+      <l t="москва"><g v="NOUN"/><g v="Geox"/></l>
+      <f t="москва"><g v="sing"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="9">
+      <l t="вуз"><g v="NOUN"/><g v="Abbr"/></l>
+      <f t="вуз"><g v="sing"/><g v="nomn"/></f>
+    </lemma>
+    <lemma id="10"><l t="по"><g v="PREP"/></l><f t="по"/></lemma>
+  </lemmata>
+</dictionary>

@@ -1,0 +1,33 @@
+.bar {
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+
+.nav {
+  max-width: 1344px;
+  min-height: 68px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin: auto;
+  padding: 8px clamp(14px, 3vw, 36px);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.home, .brand, .profile, .back, .exit { display: inline-flex; align-items: center; gap: 8px; }
+.brand { font-size: 1.65em; font-weight: 800; line-height: 1.2; letter-spacing: -.055em; gap: .38em; }
+.brand img { width: 1.2em; }
+.back, .exit { color: var(--muted); min-height: 40px; }
+.profile { margin-left: auto; min-width: 0; padding: 10px 14px; background: #f1f5ff; border-radius: 12px; }
+.profile span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 30ch; }
+.exit { padding: 8px; }
+.back { white-space: nowrap; }
+.back:hover, .profile:hover, .exit:hover { color: var(--blue); }
+
+@media (max-width: 600px) {
+  .nav { min-height: 58px; gap: 10px; }
+  .brand { font-size: 1.35em; }
+  .home:has(+ .back) { display: none; }
+  .profile { padding: 9px; }
+}

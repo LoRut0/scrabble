@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.14)
+project(scrabble_dictionary LANGUAGES CXX)
+
+find_package(SQLite3 REQUIRED)
+add_library(scrabble_dictionary STATIC Dictionary.cpp)
+target_include_directories(scrabble_dictionary PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(scrabble_dictionary PUBLIC cxx_std_20)
+if(TARGET SQLite3::SQLite3)
+    target_link_libraries(scrabble_dictionary PRIVATE SQLite3::SQLite3)
+else()
+    target_link_libraries(scrabble_dictionary PRIVATE SQLite::SQLite3)
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    include(CTest)
+    if(BUILD_TESTING)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(tools "${CMAKE_CURRENT_SOURCE_DIR}/../../dictionary")
+        set(sample "${CMAKE_CURRENT_BINARY_DIR}/sample.sqlite3")
+        add_test(NAME dictionary_import
+            COMMAND Python3::Interpreter "${tools}/tests/test_import.py")
+        add_test(NAME dictionary_sample
+            COMMAND Python3::Interpreter "${tools}/import_opencorpora.py"
+                    "${tools}/tests/sample.xml" "${sample}")
+        set_tests_properties(dictionary_sample PROPERTIES FIXTURES_SETUP sample_db)
+        add_executable(word_checker_test "${tools}/tests/word_checker_test.cpp")
+        target_link_libraries(word_checker_test PRIVATE scrabble_dictionary)
+        add_test(NAME word_checker COMMAND word_checker_test "${sample}")
+        set_tests_properties(word_checker PROPERTIES FIXTURES_REQUIRED sample_db)
+    endif()
+endif()

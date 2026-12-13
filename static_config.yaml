@@ -14,6 +14,11 @@ components_manager:
 
   components:
     # Configuring components that were registered via component_list
+    handler-ping:
+      path: /ping
+      method: GET
+      task_processor: main-task-processor
+
     websocket-handler:
       # Finally! Websocket handler.
       path: /ws # Registering handlers '/*' find files.
@@ -63,6 +68,6 @@ components_manager:
       fs-task-processor: fs-task-processor
       loggers:
         default:
-          file_path: /workspace/log.log
-          level: debug
+          file_path: '@stderr'
+          level: info
           overflow_behavior: discard # Drop logs if the system is too busy to write them down.

@@ -37,16 +37,23 @@ namespace services::http {
  */
 inline constexpr std::string_view RegisterQueryUsersInsert = R"~(
     INSERT INTO users(username, display_name, email)
-    VALUES($1, $1, $2);
+    VALUES($1, $1, $2)
+    ON CONFLICT(email) DO NOTHING
+    ON CONFLICT(username) DO NOTHING;
 )~";
+
+inline constexpr std::string_view RegisterQueryEmailExists = R"~(
+    SELECT EXISTS(SELECT 1 FROM users WHERE email = $1);
+)~";
+
 /*
- * @brief registering new user in user in user_credentials, takes
- * last_insert_rowid() as user_id
- * @param {passwd_hash}
+ * @brief store credentials for the newly inserted user
+ * @param {user_id}
+ * @param {password_hash}
  */
 inline constexpr std::string_view RegisterQueryCredentialsInsert = R"~(
     INSERT INTO user_credentials(user_id, password_hash)
-    VALUES(last_insert_rowid(), $1);
+    VALUES($1, $2);
 )~";
 
 bool VerifyPassword(const std::string &password,
@@ -71,15 +78,27 @@ RegistrationHandler::RegistrationStatus
 RegistrationHandler::register_new_user_(const std::string &email,
                                         const std::string &passwd,
                                         const std::string &nick) const {
-    // TODO: check for user existence
-    std::string hashed_passwd = HashPassword(passwd);
+    const std::string hashed_passwd = HashPassword(passwd);
     storages::sqlite::Transaction transaction = sqlite_client_->Begin(
-        userver::v2_16_rc::storages::sqlite::OperationType::kReadWrite,
+        userver::storages::sqlite::OperationType::kReadWrite,
         storages::sqlite::settings::TransactionOptions());
-    transaction.Execute(RegisterQueryUsersInsert.data(), nick, email);
+    const auto user =
+        transaction.Execute(RegisterQueryUsersInsert.data(), nick, email)
+            .AsExecutionResult();
+    if (user.rows_affected == 0) {
+        // Check under the same write lock. Email takes priority if both match.
+        const bool email_exists =
+            transaction.Execute(RegisterQueryEmailExists.data(), email)
+                .AsSingleField<int>() != 0;
+        transaction.Rollback();
+        return email_exists ? RegistrationStatus::UserExists
+                            : RegistrationStatus::NicknameExists;
+    }
+
     storages::sqlite::ExecutionResult result =
         transaction
-            .Execute(RegisterQueryCredentialsInsert.data(), hashed_passwd)
+            .Execute(RegisterQueryCredentialsInsert.data(), user.last_insert_id,
+                     hashed_passwd)
             .AsExecutionResult();
     if (result.rows_affected != 0) {
         transaction.Commit();
@@ -153,7 +172,7 @@ RegistrationHandler::HandleRequest(server::http::HttpRequest &request,
     case RegistrationStatus::InternalFailure:
         request.SetResponseStatus(
             server::http::HttpStatus::InternalServerError);
-        return {"InternalFailure)"};
+        return {"InternalFailure"};
     }
 
     return {"how you got there? RegistrationHandler::HandleRequest"};
@@ -552,7 +571,7 @@ inline constexpr std::string_view SqlCheckIfUserAlreadyJoined = R"~(
 // bool GameHandler::check_if_already_joined_(const int &game_id,
 //                                            const int &user_id) const {
 //     storages::sqlite::ResultSet result = sqlite_client_->Execute(
-//         userver::v2_16_rc::storages::sqlite::OperationType::kReadWrite,
+//         userver::storages::sqlite::OperationType::kReadWrite,
 //         SqlCheckIfUserAlreadyJoined.data(), game_id, user_id);
 //     std::optional<int> field =
 //     std::move(result).AsOptionalSingleField<int>(); if (!field)
@@ -571,13 +590,17 @@ std::string GameHandler::join_game_(server::http::HttpRequest &request,
 
     auto game = game_storage_client_->get_game_room(game_id);
 
+    if (!game || !game->session_open())
+        throw server::handlers::ClientError{
+            server::handlers::ExternalBody{"Game is no longer available"}};
+
     if (game->check_for_user(user_id) != -1) {
         request.SetResponseStatus(server::http::HttpStatus::OK);
         return std::to_string(game_id);
     }
 
     storages::sqlite::ResultSet result = sqlite_client_->Execute(
-        userver::v2_16_rc::storages::sqlite::OperationType::kReadWrite,
+        userver::storages::sqlite::OperationType::kReadWrite,
         SqlInsertNewUserInGame.data(), game_id, user_id);
     // TODO: make check for max players, make all other games of player end
 
@@ -618,7 +641,9 @@ std::string GameHandler::start_game_(server::http::HttpRequest &request,
     std::shared_ptr<ScrabbleGame::GameRoom> game =
         game_storage_client_->get_game_room(game_id);
 
-    game->start();
+    if (!game || !game->start())
+        throw server::handlers::ClientError{
+            server::handlers::ExternalBody{"Game is not ready to start"}};
 
     // TODO: check if user is host
     //
@@ -639,7 +664,7 @@ std::string GameHandler::end_game_(server::http::HttpRequest &request,
     storages::sqlite::ExecutionResult result =
         sqlite_client_
             ->Execute(
-                userver::v2_16_rc::storages::sqlite::OperationType::kReadWrite,
+                userver::storages::sqlite::OperationType::kReadWrite,
                 SqlDeleteGameWithHostCheck.data(), game_id, user_id)
             .AsExecutionResult();
 
@@ -649,7 +674,7 @@ std::string GameHandler::end_game_(server::http::HttpRequest &request,
     }
 
     if (!game_storage_client_->delete_room(game_id, user_id)) {
-        request.SetResponseStatus(userver::v2_16_rc::http::kBadRequest);
+        request.SetResponseStatus(server::http::HttpStatus::kBadRequest);
         return "User is not host";
     }
 
@@ -667,7 +692,7 @@ inline constexpr std::string_view sqlReturnGamesInfo = R"~(
     WITH game_players_count AS (
         SELECT 
             g.id AS game_id,
-            COUNT(gu.user_id) AS player_count
+            1 + COUNT(gu.user_id) AS player_count
         FROM games g
         LEFT JOIN game_users gu ON gu.game_id = g.id
         GROUP BY g.id
@@ -683,10 +708,15 @@ inline constexpr std::string_view sqlReturnGamesInfo = R"~(
 
 std::vector<GameHandler::GameInfo> GameHandler::list_games_helper_() const {
     storages::sqlite::ResultSet result = sqlite_client_->Execute(
-        userver::v2_16_rc::storages::sqlite::OperationType::kReadOnly,
+        userver::storages::sqlite::OperationType::kReadOnly,
         sqlReturnGamesInfo.data());
     std::vector<GameInfo> list_game_info =
         std::move(result).AsVector<GameInfo>();
+    // SQLite survives a container restart, but active rooms live in memory.
+    std::erase_if(list_game_info, [this](const GameInfo &info) {
+        auto room = game_storage_client_->get_game_room(info.game_id);
+        return !room || !room->session_open();
+    });
     return list_game_info;
 }
 

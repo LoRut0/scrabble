@@ -1,0 +1,7 @@
+*
+!src/
+src/test/
+src/.build/
+!static_config.yaml
+!sqlite/users_1.sql
+!docker/sql_create_table.sh

@@ -3,6 +3,7 @@
 #include "api/websocket.hpp"
 #include "session/GameStorage.hpp"
 #include <userver/clients/dns/component.hpp>
+#include <userver/server/handlers/ping.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
 #include <userver/utils/daemon_run.hpp>
 // #include <userver/formats/json/value.hpp>
@@ -14,6 +15,7 @@ using namespace userver;
 int main(int argc, char *argv[]) {
     const auto component_list =
         components::MinimalServerComponentList()
+            .Append<server::handlers::Ping>()
             .Append<services::websocket::WebsocketsHandler>()
             .Append<services::http::GameHandler>()
             .Append<services::http::LoginHandler>()

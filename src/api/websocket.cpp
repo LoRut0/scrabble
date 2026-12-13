@@ -71,6 +71,10 @@ void WebsocketsHandler::Handle(server::websocket::WebSocketConnection &chat,
     const auto [game_id, user_id] = init_user_id_(chat);
     std::shared_ptr<ScrabbleGame::GameRoom> game =
         game_storage_client_->get_game_room(game_id);
+    if (!game || !game->session_open()) {
+        chat.Close(server::websocket::CloseStatus::kBadMessageData);
+        return;
+    }
     LOG_DEBUG() << "GameRoom with id = " << game->game_id() << " was received";
     engine::Mutex mutex;
     auto send_loop =
@@ -94,14 +98,12 @@ std::pair<u_int64_t, int> WebsocketsHandler::init_user_id_(
     std::shared_ptr<ScrabbleGame::GameRoom> game =
         game_storage_client_->get_game_room(game_id);
     if (!game) {
-        chat.Close(
-            userver::v2_16_rc::server::websocket::CloseStatus::kBadMessageData);
+        chat.Close(server::websocket::CloseStatus::kBadMessageData);
         throw server::handlers::ClientError(
             server::handlers::ExternalBody{"Game doesn't exist"});
     }
     if (game->check_for_user(user_id) == -1) {
-        chat.Close(
-            userver::v2_16_rc::server::websocket::CloseStatus::kBadMessageData);
+        chat.Close(server::websocket::CloseStatus::kBadMessageData);
         throw server::handlers::ClientError(
             server::handlers::ExternalBody{"User has not joined in game"});
     }
@@ -121,7 +123,7 @@ void WebsocketsHandler::send_loop_(server::websocket::WebSocketConnection &chat,
         std::string msg_to_user = game->wait_for_message(user_id);
         // close_session() woke us up with nothing to send: stop instead of
         // pushing onto a closing connection.
-        if (!game->session_open())
+        if (!game->session_open() || msg_to_user.empty())
             break;
         server::websocket::Message msg;
         msg.data = std::move(msg_to_user);
@@ -145,7 +147,9 @@ void WebsocketsHandler::read_loop_(server::websocket::WebSocketConnection &chat,
                                    const int &user_id) const {
     LOG_DEBUG() << "read_loop_: started";
     server::websocket::Message msg;
-    while (true) {
+    // A disconnect ends the room for both players. Release the other socket
+    // as well so its browser does not keep showing a stale board as online.
+    while (game->session_open()) {
         int res;
         {
             std::unique_lock<engine::Mutex> lock(mutex);
@@ -174,7 +178,7 @@ int WebsocketsHandler::define_user_id_from_token_(
     const std::string &token) const {
     const std::string jti = userver::crypto::hash::Sha256(token);
     storages::sqlite::ResultSet result = sqlite_client_->Execute(
-        userver::v2_16_rc::storages::sqlite::OperationType::kReadOnly,
+        userver::storages::sqlite::OperationType::kReadOnly,
         SqlUserIdByJti.data(), jti);
     std::optional<int> user_id = std::move(result).AsOptionalSingleField<int>();
     if (!user_id)
@@ -209,7 +213,7 @@ inline constexpr std::string_view SqlCheckIfUserAlreadyJoined = R"~(
 bool WebsocketsHandler::check_if_user_joined_(const int &game_id,
                                               const int &user_id) const {
     storages::sqlite::ResultSet result = sqlite_client_->Execute(
-        userver::v2_16_rc::storages::sqlite::OperationType::kReadWrite,
+        userver::storages::sqlite::OperationType::kReadWrite,
         SqlCheckIfUserAlreadyJoined.data(), game_id, user_id);
     std::optional<int> field = std::move(result).AsOptionalSingleField<int>();
     if (!field)

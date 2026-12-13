@@ -35,11 +35,13 @@ void GameRoom::attach_session(const u_int64_t id,
 
 const std::string GameRoom::wait_for_message(const u_int64_t user_id) {
     std::shared_lock<userver::engine::SharedMutex> lock(mutex_);
-    return sessions_[user_id]->pop_wait();
+    auto session = sessions_.at(user_id);
+    // Joining and starting a game must not wait for the next WebSocket frame.
+    lock.unlock();
+    return session->pop_wait();
 }
 
 void GameRoom::send_new_states() {
-    std::shared_lock<userver::engine::SharedMutex> lock(mutex_);
     for (const auto &[user_id, session] : sessions_) {
         session->send_raw_message(json_game_state_for_user(user_id));
     }
@@ -52,6 +54,9 @@ void GameRoom::receive_message(const u_int64_t user_id,
     const std::string action_str = json_msg["action"].As<std::string>();
     const PlayerAction action = from_string(action_str);
 
+    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
+    if (!open_)
+        return;
     if (!ongoing_ && action != PlayerAction::end &&
         action != PlayerAction::state) {
         LOG_DEBUG() << "Message declined, Game has not started";
@@ -270,9 +275,9 @@ void GameRoom::close_session(const u_int64_t user_id) {
     // state yet. Distinguish "one player disconnected" (close only user_id's
     // session, keep the game ongoing / allow reconnect) from "game ended"
     // (close all).
+    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
     open_ = false;
     ongoing_ = false;
-    std::shared_lock<userver::engine::SharedMutex> lock(mutex_);
     for (auto &[id, session] : sessions_)
         session->Close();
 }
@@ -282,7 +287,6 @@ bool GameRoom::ongoing() const { return ongoing_; }
 bool GameRoom::session_open() const { return open_; }
 
 void GameRoom::set_players() {
-    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
     // players_ is the authoritative membership list (the same one
     // check_for_user validates against), so derive the game's player list
     // from it instead of a separate query to keep the two in sync.
@@ -293,6 +297,7 @@ void GameRoom::set_players() {
 u_int64_t GameRoom::game_id() const { return game_id_; }
 
 int GameRoom::check_for_user(const u_int64_t user_id) const {
+    std::shared_lock<userver::engine::SharedMutex> lock(mutex_);
     auto iter = std::ranges::find(players_, user_id);
     if (iter == players_.end())
         return -1;
@@ -306,15 +311,19 @@ bool GameRoom::check_if_users_move_(const int user_id) {
 }
 
 bool GameRoom::start() {
+    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
+    if (!open_ || (int)players_.size() != game_.get_players_max())
+        return false;
+    if (ongoing_)
+        return true;
     // Register the room's own membership list into the game. players_ is the
     // single source of truth (also used by the websocket auth check), so we do
     // not re-query it from SQL, which could diverge and leave an authenticated
     // player absent from state_.players.
     set_players();
 
-    if ((int)players_.size() != game_.get_players_max())
-        return false;
     ongoing_ = true;
+    send_new_states();
     return true;
 }
 

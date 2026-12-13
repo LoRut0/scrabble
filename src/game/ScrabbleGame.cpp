@@ -1,5 +1,6 @@
 #include "ScrabbleGame.hpp"
 #include "utils/utils.hpp"
+#include <algorithm>
 #include <codecvt>
 #include <cstddef>
 #include <locale>
@@ -62,9 +63,7 @@ GameState::GameState(const int &tiles_max, const int &bag_size,
 void GameState::FillBag_(const int &bag_size, const int &jokers_num,
                          const std::array<char32_t, 128> &default_tiles) {
     if (bag_size == 131 and jokers_num == 3) {
-        for (int i = 0; i < 127; ++i) {
-            bag[i] = default_tiles[i];
-        }
+        std::copy(default_tiles.begin(), default_tiles.end(), bag.begin());
         for (int i = 0; i < jokers_num; ++i) {
             bag[128 + i] = '*';
         }

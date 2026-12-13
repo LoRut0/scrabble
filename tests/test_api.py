@@ -44,6 +44,43 @@ async def test_register(service_client):
     assert resp.status == 200
 
 
+async def test_register_conflicts(service_client):
+    original = {
+        'email': 'owner@example.com',
+        'nick': 'original_owner',
+        'passwd': 'original-password',
+    }
+    other = {
+        'email': 'other@example.com',
+        'nick': 'other_player',
+        'passwd': 'different-password',
+    }
+    resp = await service_client.post('/reg', json=original)
+    assert resp.status == 200
+
+    for email, nick, error in [
+        (original['email'], other['nick'], 'UserExists'),
+        (other['email'], original['nick'], 'NicknameExists'),
+        (original['email'], original['nick'], 'UserExists'),
+    ]:
+        resp = await service_client.post('/reg', json={
+            'email': email,
+            'nick': nick,
+            'passwd': other['passwd'],
+        })
+        assert resp.status == 400
+        assert resp.text == error
+
+    # Failed attempts must neither change the account nor reserve the free fields.
+    resp = await service_client.post('/login', json={
+        'login': original['email'],
+        'passwd': original['passwd'],
+    })
+    assert resp.status == 200
+    resp = await service_client.post('/reg', json=other)
+    assert resp.status == 200
+
+
 async def test_login_wrong_password(service_client):
     resp = await service_client.post('/login', json={
         'login': NICK,

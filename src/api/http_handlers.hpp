@@ -11,9 +11,6 @@
 #include <userver/storages/sqlite/component.hpp>
 #include <userver/storages/sqlite/operation_types.hpp>
 
-#include <userver/storages/redis/client.hpp>
-#include <userver/storages/redis/component.hpp>
-
 //?
 #include <userver/storages/secdist/component.hpp>
 #include <userver/storages/secdist/provider_component.hpp>

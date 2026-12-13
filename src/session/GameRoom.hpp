@@ -76,8 +76,7 @@ class GameRoom {
   private:
     const u_int64_t game_id_;
     ScrabbleGame game_;
-    // Atomic so the websocket loops can poll ongoing() without taking mutex_,
-    // which wait_for_message() holds (in shared mode) while blocked.
+    // The WebSocket loops can check these flags without taking mutex_.
     std::atomic<bool> ongoing_;
     // open_ is true from the initialization
     std::atomic<bool> open_;
@@ -87,7 +86,7 @@ class GameRoom {
      */
     std::vector<u_int64_t> players_;
     std::map<u_int64_t, std::shared_ptr<PlayerSession>> sessions_;
-    userver::engine::SharedMutex mutex_;
+    mutable userver::engine::SharedMutex mutex_;
 
     enum class PlayerAction {
         // try to place tiles on board
