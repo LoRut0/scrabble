@@ -145,7 +145,7 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
      * @returns new game id in body
      */
     std::string create_game_(server::http::HttpRequest &request,
-                             const int &user_id,
+                             const ScrabbleGame::RoomPlayer &host,
                              ScrabbleGame::Prices prices) const;
     /*
      * @brief adds user to game players
@@ -153,12 +153,8 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
      * @param {"game_id"} game to join
      * @returns {"game_id"} of joined game or {} if error
      */
-    enum class JoinGameResult { inserted, joined, error };
-    JoinGameResult from_string_JoinGameResult(const std::string &str) const;
     std::string join_game_(server::http::HttpRequest &request,
-                           const int &user_id) const;
-    // not used bool check_if_already_joined_(const int &game_id, const int
-    // &user_id) const;
+                           const ScrabbleGame::RoomPlayer &player) const;
     /*
      * @brief starts game that user is hosting
      * @param {"token"} user token
@@ -192,7 +188,7 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
      */
     std::vector<GameInfo> list_games_helper_() const;
 
-    int define_user_id_from_token_(const std::string &token) const;
+    ScrabbleGame::RoomPlayer player_from_token_(const std::string &token) const;
 
     storages::sqlite::ClientPtr sqlite_client_;
 

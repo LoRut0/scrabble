@@ -276,7 +276,7 @@ std::string ScrabbleGame::ScoreWord_(const Letters &board,
 std::string
 ScrabbleGame::TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
                             std::vector<char32_t> &&tiles) {
-    state_.score = -1;
+    ClearPlacement();
 
     if (coordinates.size() != tiles.size())
         return "Coordinates and tiles count mismatch";
@@ -385,10 +385,14 @@ bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
     return true;
 }
 
-void ScrabbleGame::Pass() {
+void ScrabbleGame::ClearPlacement() {
     state_.new_tiles_coordinates.clear();
     state_.new_letters.clear();
     state_.score = -1;
+}
+
+void ScrabbleGame::Pass() {
+    ClearPlacement();
     state_.current_player =
         (state_.current_player + 1) % static_cast<int>(state_.players.size());
 }

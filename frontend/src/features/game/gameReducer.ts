@@ -5,7 +5,7 @@ import { myTurn, type GameAction, type ServerFrame, type Snapshot, type TurnActi
 export type Placement = { x: number; y: number; letter: string; handIndex: number }
 
 export type GameState = {
-  status: 'connecting' | 'lobby' | 'playing' | 'closed'
+  status: 'connecting' | 'reconnecting' | 'lobby' | 'playing' | 'closed'
   lobbyField: Field | null
   snapshot: Snapshot | null
   draft: Placement[]
@@ -25,7 +25,7 @@ export const initialState: GameState = {
 
 export type GameEvent =
   | { type: 'receive'; frame: ServerFrame; settled: boolean; replyTo?: GameAction['action'] }
-  | { type: 'closed' }
+  | { type: 'reconnecting' | 'closed' }
   | { type: 'error'; message: string }
   | { type: 'select'; index: number }
   | { type: 'draft'; tiles: Placement[] }
@@ -37,6 +37,8 @@ function historyAfter(state: GameState, next: Snapshot) {
   const entries = []
   if (!snapshot) {
     entries.push('Игра началась.')
+  } else if (state.status === 'reconnecting') {
+    entries.push('Соединение восстановлено.')
   } else if (snapshot.public.current_player !== next.public.current_player) {
     if (submitting?.action === 'pass') entries.push('Вы спасовали.')
     else if (submitting?.action === 'change') entries.push('Обмен фишек: ' + submitting.tiles)
@@ -47,6 +49,19 @@ function historyAfter(state: GameState, next: Snapshot) {
   }
   if (myTurn(next)) entries.push('Ваш ход.')
   return [...history, ...entries]
+}
+
+// Hand positions are local to the UI. Match each occurrence only once.
+function restoreDraft(frame: Snapshot): Placement[] {
+  const draft: Placement[] = []
+  for (const { x, y, letter } of frame.private.pending_tiles ?? []) {
+    const handIndex = frame.private.hand.findIndex((tile, index) =>
+      tile === letter && !draft.some(placed => placed.handIndex === index))
+    if (handIndex < 0 || frame.public.letters[x]?.[y] !== ' '
+      || draft.some(tile => tile.x === x && tile.y === y)) return []
+    draft.push({ x, y, letter, handIndex })
+  }
+  return draft
 }
 
 function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }>): GameState {
@@ -61,7 +76,9 @@ function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }
   if (!frame.ongoing) return { ...initialState, status: 'lobby', lobbyField: frame.public ?? null, error: state.error }
 
   const turnChanged = state.snapshot?.public.current_player !== frame.public.current_player
-  const keepDraft = !turnChanged && myTurn(frame) && state.draft.length > 0
+  const resuming = state.status === 'connecting' || state.status === 'reconnecting'
+  const draft = resuming && myTurn(frame) ? restoreDraft(frame)
+    : !turnChanged && myTurn(frame) ? state.draft : []
   return {
     ...state,
     lobbyField: null,
@@ -71,17 +88,18 @@ function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }
     submitting: turnChanged ? null : state.submitting,
     swap: turnChanged ? null : state.swap,
     error: turnChanged ? '' : state.error,
-    draft: keepDraft ? state.draft : [],
+    draft,
     selected: turnChanged ? null : state.selected,
     // A previous validation or poll must not enable submit for a newer draft.
-    score: keepDraft && settled ? frame.private.pending_score ?? null : null,
+    score: draft.length && settled ? frame.private.pending_score ?? null : null,
   }
 }
 
 export function gameReducer(state: GameState, event: GameEvent): GameState {
   switch (event.type) {
     case 'receive': return receive(state, event)
-    case 'closed': return { ...state, ...emptyDraft, status: 'closed', submitting: null, swap: null, error: '' }
+    case 'reconnecting':
+    case 'closed': return { ...state, ...emptyDraft, status: event.type, submitting: null, swap: null, error: '' }
     case 'error': return { ...state, error: event.message }
     case 'select': {
       const index = event.index

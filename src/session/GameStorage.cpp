@@ -24,7 +24,7 @@ void StorageClient::new_room(std::shared_ptr<GameRoom> new_room) {
 bool StorageClient::delete_room(const u_int64_t &game_id, const int &user_id) {
     const std::lock_guard<engine::SharedMutex> lock(shared_mutex_);
     auto room = umap.find(game_id);
-    if (room == umap.end() || room->second->check_for_user(user_id) != 0)
+    if (room == umap.end() || !room->second->close_if_host(user_id))
         return false;
     umap.erase(room);
     return true;
@@ -32,9 +32,8 @@ bool StorageClient::delete_room(const u_int64_t &game_id, const int &user_id) {
 
 std::shared_ptr<GameRoom> StorageClient::get_game_room(const u_int64_t &id) {
     const std::shared_lock<engine::SharedMutex> lock(shared_mutex_);
-    if (umap.find(id) == umap.end())
-        return nullptr;
-    return umap[id];
+    auto room = umap.find(id);
+    return room == umap.end() ? nullptr : room->second;
 }
 
 } // namespace ScrabbleGame

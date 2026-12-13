@@ -1,11 +1,13 @@
 #include "GameRoom.hpp"
 #include "api/field_json.hpp"
 #include "utils/utils.hpp"
+#include <algorithm>
 #include <utility>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/logging/log.hpp>
 
 namespace ScrabbleGame {
+using namespace userver;
 
 GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
     if (str == "place") {
@@ -24,23 +26,80 @@ GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
     return PlayerAction::state;
 }
 
-GameRoom::GameRoom(const u_int64_t game_id, ScrabbleGame &&game)
-    : game_id_{game_id}, game_(std::move(game)), ongoing_{false}, open_{true} {}
+GameRoom::GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game)
+    : game_id_{game_id}, game_(std::move(game)), players_{host} {}
 
-void GameRoom::attach_session(const u_int64_t id,
-                              std::shared_ptr<PlayerSession> session) {
-    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
-    players_.push_back(id);
-    sessions_[id] = session;
-    return;
+u_int64_t GameRoom::game_id() const { return game_id_; }
+
+bool GameRoom::has_player(int user_id) const {
+    return std::ranges::find(players_, user_id, &RoomPlayer::id) != players_.end();
 }
 
-const std::string GameRoom::wait_for_message(const u_int64_t user_id) {
-    std::shared_lock<userver::engine::SharedMutex> lock(mutex_);
-    auto session = sessions_.at(user_id);
-    // Joining and starting a game must not wait for the next WebSocket frame.
-    lock.unlock();
-    return session->pop_wait();
+bool GameRoom::join(const RoomPlayer &player,
+                    const std::function<void()> &record_join) {
+    std::unique_lock lock(mutex_);
+    if (!open_)
+        return false;
+    if (has_player(player.id))
+        return true;
+    if (ongoing_ || static_cast<int>(players_.size()) >= game_.get_players_max())
+        return false;
+
+    // Serialize competing joins so a reconnect cannot reserve another seat.
+    record_join();
+    players_.push_back(player);
+    return true;
+}
+
+bool GameRoom::start(int user_id) {
+    std::unique_lock lock(mutex_);
+    if (!open_ || !has_player(user_id) ||
+        static_cast<int>(players_.size()) != game_.get_players_max())
+        return false;
+    if (!ongoing_) {
+        std::vector<int64_t> ids;
+        ids.reserve(players_.size());
+        for (const auto &player : players_)
+            ids.push_back(player.id);
+        game_.set_players(std::move(ids));
+        ongoing_ = true;
+        send_new_states();
+    }
+    return true;
+}
+
+bool GameRoom::close_if_host(int user_id) {
+    std::unique_lock lock(mutex_);
+    if (players_.front().id != user_id)
+        return false;
+    open_ = false;
+    for (auto &[id, session] : sessions_)
+        session->Close();
+    sessions_.clear();
+    return true;
+}
+
+std::shared_ptr<PlayerSession> GameRoom::connect(int user_id) {
+    std::unique_lock lock(mutex_);
+    if (!open_ || !has_player(user_id))
+        return nullptr;
+
+    auto session = std::make_shared<PlayerSession>(user_id);
+    auto &current = sessions_[user_id];
+    if (current)
+        current->Close();
+    current = session;
+    return session;
+}
+
+void GameRoom::disconnect(const std::shared_ptr<PlayerSession> &session) {
+    std::unique_lock lock(mutex_);
+    // The replacement socket may already be processing the next turn.
+    auto it = sessions_.find(session->user_id);
+    if (it != sessions_.end() && it->second == session) {
+        session->Close();
+        sessions_.erase(it);
+    }
 }
 
 void GameRoom::send_new_states() {
@@ -49,79 +108,66 @@ void GameRoom::send_new_states() {
     }
 }
 
-void GameRoom::receive_message(const u_int64_t user_id,
+void GameRoom::receive_message(const std::shared_ptr<PlayerSession> &session,
                                const std::string &msg) {
     formats::json::Value json_msg{formats::json::FromString(msg)};
 
-    const std::string action_str = json_msg["action"].As<std::string>();
-    const PlayerAction action = from_string(action_str);
+    const auto action = from_string(json_msg["action"].As<std::string>());
 
-    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
-    if (!open_)
+    std::unique_lock lock(mutex_);
+    const int user_id = session->user_id;
+    const auto it = sessions_.find(user_id);
+    if (it == sessions_.end() || it->second != session)
         return;
-    if (!ongoing_ && action != PlayerAction::end &&
-        action != PlayerAction::state) {
-        LOG_DEBUG() << "Message declined, Game has not started";
-        sessions_[user_id]->send_raw_message(
-            R"({"error":"Game has not started"})");
+    if (action == PlayerAction::state) {
+        session->send_raw_message(json_game_state_for_user(user_id));
         return;
     }
+    if (action == PlayerAction::end)
+        return; // Only the host's HTTP end request can close the room.
+    if (!ongoing_) {
+        session->send_raw_message(R"({"error":"Game has not started"})");
+        return;
+    }
+    // A disconnected player's turn still belongs to that player. Even an
+    // exchange would advance the turn and discard their private draft.
+    if (game_.whose_move_id() != user_id) {
+        session->send_raw_message(R"({"error":"Not your move"})");
+        return;
+    }
 
-    switch (action) {
-    case PlayerAction::change: {
-        LOG_DEBUG() << "action_change_ is called";
-        action_change_(json_msg, user_id);
-        break;
+    if (action == PlayerAction::place) {
+        action_place_(json_msg, *session);
+        return;
     }
-    case PlayerAction::end: {
-        LOG_DEBUG() << "action_end_ is called";
-        action_end_(json_msg, user_id);
-        break;
+    if (action == PlayerAction::change) {
+        auto letters = json_msg["tiles"].As<std::string>();
+        if (!game_.Change(user_id, utf8str_to_utf32vec_(letters))) {
+            session->send_raw_message(R"({"error":"Invalid tiles"})");
+            return;
+        }
+    } else if (action == PlayerAction::submit) {
+        if (game_.SubmitWord() == -1) {
+            session->send_raw_message(R"({"error":"Invalid placement"})");
+            return;
+        }
+    } else if (action == PlayerAction::pass) {
+        game_.Pass();
     }
-    case PlayerAction::pass: {
-        LOG_DEBUG() << "action_pass_ is called";
-        action_pass_(json_msg, user_id);
-        break;
-    }
-    case PlayerAction::submit: {
-        LOG_DEBUG() << "action_submit_ is called";
-        action_submit_(json_msg, user_id);
-        break;
-    }
-    case PlayerAction::place: {
-        LOG_DEBUG() << "action_place_ is called";
-        action_place_(json_msg, user_id);
-        break;
-    }
-    case PlayerAction::state: {
-        LOG_DEBUG() << "action_state_ is called";
-        game_state_for_user_(json_msg, user_id);
-        break;
-    }
-        // TODO: more_cases
-    }
+    send_new_states();
 }
 
-std::string GameRoom::json_game_state_for_user(const u_int64_t user_id) {
+std::string GameRoom::json_game_state_for_user(int user_id) {
     formats::json::ValueBuilder json_vb;
+    json_vb["ongoing"] = ongoing_;
     if (!ongoing_) {
-        json_vb["ongoing"] = false;
-        json_vb["public"] = services::FieldJson(game_.get_game_state().board_prices);
+        json_vb["public"] =
+            services::FieldJson(game_.get_game_state().board_prices);
     } else {
-        json_vb["ongoing"] = true;
-        LOG_TRACE() << "json_game_state_for_user: before public_state_";
         json_vb["public"] = public_state_();
-
-        LOG_TRACE() << "json_game_state_for_user: before private_state_";
         json_vb["private"] = private_state_(user_id);
     }
-
-    LOG_TRACE() << "json_game_state_for_user: before ToStableString";
-    std::string result = formats::json::ToStableString(json_vb.ExtractValue());
-
-    LOG_DEBUG() << "json_game_state_for_user: done";
-    LOG_TRACE() << "json_for_user: " << result;
-    return result;
+    return formats::json::ToStableString(json_vb.ExtractValue());
 }
 
 formats::json::Value GameRoom::public_state_() {
@@ -136,11 +182,14 @@ formats::json::Value GameRoom::public_state_() {
     json_vb["current_player"] = state.current_player;
     json_vb["bag_size"] = state.bag.size();
 
-    // players: id + score per player, index matches current_player
-    json_vb["players"].Resize(state.players.size());
-    for (size_t i = 0; i < state.players.size(); ++i) {
-        json_vb["players"][i]["id"] = state.players[i];
+    // The game uses the same seat order for scores and current_player.
+    json_vb["players"].Resize(players_.size());
+    for (size_t i = 0; i < players_.size(); ++i) {
+        const auto &player = players_[i];
+        json_vb["players"][i]["id"] = player.id;
+        json_vb["players"][i]["nick"] = player.nick;
         json_vb["players"][i]["score"] = state.playersState[i].score;
+        json_vb["players"][i]["connected"] = sessions_.contains(player.id);
     }
     LOG_TRACE() << "public_state_: after players";
 
@@ -171,7 +220,7 @@ formats::json::Value GameRoom::public_state_() {
     return json_vb.ExtractValue();
 }
 
-formats::json::Value GameRoom::private_state_(const u_int64_t user_id) {
+formats::json::Value GameRoom::private_state_(int user_id) {
     formats::json::ValueBuilder json_vb;
     LOG_TRACE() << "private_state_: before get_player_hand";
     const std::vector<char32_t> hand = game_.get_player_hand(user_id);
@@ -181,145 +230,49 @@ formats::json::Value GameRoom::private_state_(const u_int64_t user_id) {
     for (size_t i = 0; i < hand.size(); ++i) {
         json_vb["hand"][i] = Char32ToUtf8(hand[i]);
     }
-    LOG_TRACE() << "private_state_: before whose_move_id";
-    if (game_.whose_move_id() == static_cast<int64_t>(user_id))
-        json_vb["pending_score"] = game_.get_pending_score();
-    LOG_TRACE() << "private_state_: done";
+    if (game_.whose_move_id() != user_id)
+        return json_vb.ExtractValue();
+
+    json_vb["pending_score"] = game_.get_pending_score();
+    // Incomplete words are editable after reconnect, but malformed input
+    // must not break the next state request.
+    const auto &state = game_.get_game_state();
+    const auto &coords = state.new_tiles_coordinates;
+    if (!coords.empty() && coords.size() <= hand.size() &&
+        std::ranges::all_of(coords,
+                            [](const auto &xy) { return xy.size() == 2; })) {
+        json_vb["pending_tiles"].Resize(coords.size());
+        for (size_t i = 0; i < coords.size(); ++i) {
+            json_vb["pending_tiles"][i]["x"] = coords[i][0];
+            json_vb["pending_tiles"][i]["y"] = coords[i][1];
+            json_vb["pending_tiles"][i]["letter"] =
+                Char32ToUtf8(state.new_letters[i]);
+        }
+    }
     return json_vb.ExtractValue();
 }
 
 void GameRoom::action_place_(const formats::json::Value &json_msg,
-                             const int user_id) {
-    if (!check_if_users_move_(user_id)) {
-        sessions_[user_id]->send_raw_message(R"({"error":"Not your move"})");
-        return;
-    }
+                             PlayerSession &session) {
     std::vector<std::vector<int>> coordinates =
         json_msg["coordinates"].As<std::vector<std::vector<int>>>();
     std::string letters = json_msg["letters"].As<std::string>();
     std::vector<char32_t> tiles = utf8str_to_utf32vec_(letters);
 
-    // TryPlaceTiles never throws: "" means the placement is valid, otherwise
-    // the string is the reason to report to the player.
-    std::string err =
-        game_.TryPlaceTiles(std::move(coordinates), std::move(tiles));
-    if (!err.empty()) {
+    if (coordinates.empty() && tiles.empty()) {
+        game_.ClearPlacement();
+        session.send_raw_message(json_game_state_for_user(session.user_id));
+        return;
+    }
+
+    auto error = game_.TryPlaceTiles(std::move(coordinates), std::move(tiles));
+    if (!error.empty()) {
         formats::json::ValueBuilder vb;
-        vb["error"] = err;
-        sessions_[user_id]->send_raw_message(
-            formats::json::ToStableString(vb.ExtractValue()));
+        vb["error"] = error;
+        session.send_raw_message(formats::json::ToStableString(vb.ExtractValue()));
         return;
     }
     send_new_states();
-}
-
-void GameRoom::action_submit_(const formats::json::Value &json_msg,
-                              const int user_id) {
-
-    if (!check_if_users_move_(user_id)) {
-        sessions_[user_id]->send_raw_message(R"({"error":"Not your move"})");
-        return;
-    }
-    int result = game_.SubmitWord();
-    if (result == -1) {
-        sessions_[user_id]->send_raw_message(
-            R"({"error":"Invalid placement"})");
-        return;
-    }
-    send_new_states();
-}
-
-void GameRoom::action_change_(const formats::json::Value &json_msg,
-                              const int user_id) {
-    std::string tiles_utf8 = json_msg["tiles"].As<std::string>();
-    std::vector<char32_t> tiles = utf8str_to_utf32vec_(tiles_utf8);
-
-    if (!game_.Change(user_id, std::move(tiles))) {
-        sessions_[user_id]->send_raw_message(R"({"error":"Invalid tiles"})");
-        return;
-    }
-    send_new_states();
-}
-void GameRoom::action_end_(const formats::json::Value &json_msg,
-                           const int user_id) {
-    return;
-}
-void GameRoom::action_pass_(const formats::json::Value &json_msg,
-                            const int user_id) {
-    if (!check_if_users_move_(user_id)) {
-        sessions_[user_id]->send_raw_message(R"({"error":"Not your move"})");
-        return;
-    }
-    game_.Pass();
-    send_new_states();
-}
-
-void GameRoom::game_state_for_user_(const formats::json::Value &json_msg,
-                                    const int user_id) {
-    sessions_[user_id]->send_raw_message(json_game_state_for_user(user_id));
-}
-
-void GameRoom::close_session(const u_int64_t user_id) {
-    // A player's connection is gone: mark the room closed and end the game,
-    // then close every session so each blocked send loop wakes up, sees
-    // session_open() == false and stops instead of spinning on a closing
-    // connection. open_ must be cleared before waking the loops.
-    //
-    // TODO: this ends the whole game when any single player disconnects, since
-    // open_/ongoing_ are room-scoped and there is no per-player connection
-    // state yet. Distinguish "one player disconnected" (close only user_id's
-    // session, keep the game ongoing / allow reconnect) from "game ended"
-    // (close all).
-    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
-    open_ = false;
-    ongoing_ = false;
-    for (auto &[id, session] : sessions_)
-        session->Close();
-}
-
-bool GameRoom::ongoing() const { return ongoing_; }
-
-bool GameRoom::session_open() const { return open_; }
-
-void GameRoom::set_players() {
-    // players_ is the authoritative membership list (the same one
-    // check_for_user validates against), so derive the game's player list
-    // from it instead of a separate query to keep the two in sync.
-    std::vector<int64_t> players(players_.begin(), players_.end());
-    game_.set_players(std::move(players));
-}
-
-u_int64_t GameRoom::game_id() const { return game_id_; }
-
-int GameRoom::check_for_user(const u_int64_t user_id) const {
-    std::shared_lock<userver::engine::SharedMutex> lock(mutex_);
-    auto iter = std::ranges::find(players_, user_id);
-    if (iter == players_.end())
-        return -1;
-    return std::distance(players_.begin(), iter);
-}
-
-bool GameRoom::check_if_users_move_(const int user_id) {
-    if (game_.whose_move_id() != user_id)
-        return false;
-    return true;
-}
-
-bool GameRoom::start() {
-    std::unique_lock<userver::engine::SharedMutex> lock(mutex_);
-    if (!open_ || (int)players_.size() != game_.get_players_max())
-        return false;
-    if (ongoing_)
-        return true;
-    // Register the room's own membership list into the game. players_ is the
-    // single source of truth (also used by the websocket auth check), so we do
-    // not re-query it from SQL, which could diverge and leave an authenticated
-    // player absent from state_.players.
-    set_players();
-
-    ongoing_ = true;
-    send_new_states();
-    return true;
 }
 
 } // namespace ScrabbleGame

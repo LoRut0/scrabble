@@ -29,8 +29,6 @@ class StorageClient final {
      */
     bool delete_room(const u_int64_t &game_id, const int &user_id);
 
-    void remove_room(const u_int64_t &game_id);
-
     /*
      * @brief returns shared_ptr for GameRoom
      * @paramm {id} id of game
@@ -39,17 +37,17 @@ class StorageClient final {
     std::shared_ptr<GameRoom> get_game_room(const u_int64_t &id);
 
   private:
-    engine::SharedMutex shared_mutex_;
+    userver::engine::SharedMutex shared_mutex_;
     std::unordered_map<u_int64_t, std::shared_ptr<GameRoom>> umap;
 };
 
-class StorageComponent final : public components::ComponentBase {
+class StorageComponent final : public userver::components::ComponentBase {
   public:
     // name of your component to refer in static config
     static constexpr std::string_view kName = "game_storage";
 
-    StorageComponent(const components::ComponentConfig &config,
-                     const components::ComponentContext &context);
+    StorageComponent(const userver::components::ComponentConfig &config,
+                     const userver::components::ComponentContext &context);
 
     std::shared_ptr<StorageClient> GetStorage();
 

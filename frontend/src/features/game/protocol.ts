@@ -6,12 +6,18 @@ const game = z.object({
   public: fieldSchema.safeExtend({
     current_player: z.int().nonnegative(),
     bag_size: z.int().nonnegative(),
-    players: z.array(z.object({ id: z.int(), score: z.int() })),
+    players: z.array(z.object({
+      id: z.int(),
+      nick: z.string().min(1).optional(),
+      score: z.int(),
+      connected: z.boolean().optional(),
+    })),
     letters: z.array(z.array(z.string())),
   }).refine(({ letters, width, height }) => matchesField(letters, width, height)),
   private: z.object({
     hand: z.array(z.string()),
     pending_score: z.int().optional(),
+    pending_tiles: z.array(z.object({ x: z.int(), y: z.int(), letter: z.string() })).optional(),
   }),
 })
 const serverFrame = z.union([

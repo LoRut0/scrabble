@@ -12,6 +12,23 @@ export const bonuses = [
   { label: 'Слово ×3', short: 'С3' },
 ]
 
+// Base values from LetterPoints in src/game/ScrabbleGame.cpp, before square bonuses.
+const letterPoints: Record<string, number> = {
+  А: 1, Е: 1, И: 1, Н: 1, О: 1,
+  В: 2, Д: 2, Й: 2, К: 2, Л: 2, М: 2, П: 2, Р: 2, С: 2, Т: 2,
+  Б: 3, Г: 3, У: 3, Я: 3,
+  Ж: 5, З: 5, Х: 5, Ч: 5, Ы: 5, Ь: 5,
+  Ф: 10, Ц: 10, Ш: 10, Щ: 10, Ъ: 10, Э: 10, Ю: 10,
+  '*': 0,
+}
+
+export function tileInfo(letter: string) {
+  const points = letterPoints[letter] ?? 0
+  const unit = points === 1 ? 'очко' : points === 2 || points === 3 ? 'очка' : 'очков'
+  const name = letter === '*' ? 'Джокер' : letter
+  return { points, label: `${name}, ${points} ${unit}` }
+}
+
 const dimension = z.int().min(1).max(MAX_SIZE)
 const price = z.int().min(0).max(bonuses.length - 1)
 

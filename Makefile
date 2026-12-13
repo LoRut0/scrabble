@@ -1,4 +1,4 @@
-.Phony: test clean new build_asan run
+.PHONY: test clean new build_asan run
 
 build: 
 	cmake -S src -B src/.build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -14,7 +14,7 @@ build_asan:
 	cmake --build src/.build
 
 test:
-	/workspace/src/.build/runtests-userver-service | tee /workspace/tests/tests.log
+	ctest --test-dir src/.build --no-tests=error --output-on-failure
 
 run:
 	/workspace/src/.build/userver-service --config /workspace/static_config.yaml

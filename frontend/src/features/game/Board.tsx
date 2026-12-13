@@ -1,4 +1,4 @@
-import { DEFAULT_SIZE, bonuses } from '../../shared/field'
+import { DEFAULT_SIZE, bonuses, tileInfo } from '../../shared/field'
 import { FieldGrid } from '../../shared/FieldGrid'
 import field from '../../shared/field.module.css'
 import type { Placement } from './gameReducer'
@@ -52,9 +52,10 @@ export function Hand({ hand, draft, selected, swap, enabled, onSelect }: HandPro
     <div role="group" aria-label="Ваши фишки" className={styles.rack}>
       {hand.map((letter, i) => {
         const used = draft.some(tile => tile.handIndex === i)
+        const { points, label } = tileInfo(letter)
         return (
-          <button key={i} type="button" className={styles.tile} disabled={used || !enabled}
-            aria-pressed={selected === i || !!swap?.includes(i)}
+          <button key={i} type="button" className={styles.tile + ' ' + field.face} disabled={used || !enabled}
+            aria-label={label} data-points={points} aria-pressed={selected === i || !!swap?.includes(i)}
             data-used={used} data-swap={!!swap} onClick={() => onSelect(i)}>
             {letter}
           </button>

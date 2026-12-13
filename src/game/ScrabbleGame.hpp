@@ -235,6 +235,9 @@ class ScrabbleGame {
      */
     int get_pending_score() const;
 
+    // Recall a draft without passing the turn.
+    void ClearPlacement();
+
     /*
      * @brief passes the current player's turn: clears pending tiles and
      * advances current_player

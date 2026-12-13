@@ -9,11 +9,14 @@ message(STATUS "CMAKE_MODULE_PATH = ${CMAKE_MODULE_PATH}")
 
 find_path(UTF8CPP_INCLUDE_DIR utf8.h PATH_SUFFIXES utf8cpp REQUIRED)
 
+option(USERVER_FEATURE_TESTSUITE "Enable functional tests via testsuite" ON)
 find_package(
     userver
     COMPONENTS core sqlite
     REQUIRED
 )
+# userver enables the compilation database in the parent scope even with -D...=OFF.
+set(CMAKE_EXPORT_COMPILE_COMMANDS "$CACHE{CMAKE_EXPORT_COMPILE_COMMANDS}")
 find_package(sodium REQUIRED)
 add_subdirectory(dictionary)
 
@@ -48,11 +51,30 @@ if(ENABLE_ASAN)
     target_link_options(${PROJECT_NAME} PRIVATE -fsanitize=address)
 endif()
 
-if(NOT DEFINED USERVER_FEATURE_TESTSUITE OR USERVER_FEATURE_TESTSUITE)
+option(BUILD_GAME_TESTS "Build standalone game rule tests" ${USERVER_FEATURE_TESTSUITE})
+if(BUILD_GAME_TESTS OR USERVER_FEATURE_TESTSUITE)
+    enable_testing()
+endif()
+
+if(BUILD_GAME_TESTS)
+    add_executable(game_test
+        ../tests/game_test.cpp
+        game/Field.cpp
+        game/ScrabbleGame.cpp
+    )
+    target_include_directories(game_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${UTF8CPP_INCLUDE_DIR})
+    target_link_libraries(game_test PRIVATE userver::core)
+    add_test(NAME game_test COMMAND game_test)
+endif()
+
+if(USERVER_FEATURE_TESTSUITE)
     userver_testsuite_add(
         SERVICE_TARGET ${PROJECT_NAME}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../tests
         PYTEST_ARGS
+            # pytest clears its base directory. Keep CTest logs outside it.
+            --basetemp=${CMAKE_CURRENT_BINARY_DIR}/Testing/Temporary/pytest
+            -o cache_dir=${CMAKE_CURRENT_BINARY_DIR}/.pytest_cache
             --service-config=${CMAKE_CURRENT_SOURCE_DIR}/../static_config.yaml
             --service-binary=${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}
             --service-shutdown-timeout=10

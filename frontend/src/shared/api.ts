@@ -45,6 +45,7 @@ const messages: Record<string, string> = {
   'invalid token from user': 'Сессия истекла. Выйдите из аккаунта и войдите снова.',
   'User is not host': 'Завершить игру может только создатель.',
   'Game is no longer available': 'Комната уже закрыта. Обновите список игр.',
+  'Game is full': 'Все места в этой игре заняты.',
   'Game is not ready to start': 'Чтобы начать игру, дождитесь второго игрока.',
   'Invalid field dimensions': `Ширина и высота должны быть целыми числами от 1 до ${MAX_SIZE}.`,
   'Invalid prices': 'Проверьте размер матрицы бонусов и коды клеток от 0 до 4.',

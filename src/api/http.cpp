@@ -414,28 +414,8 @@ inline constexpr std::string_view SqlDeleteGameWithHostCheck = R"~(
     WHERE id = $1
         AND host_user_id = $2;
 )~";
-/*
- * @brief inserts new user to game_users or tries to join game
- * @param {game_id}
- * @param {user_id}
- * @retval {"inserted"} if inserted into game_users
- * @retval {"joined"} if player already was inserted into game_users
- * @retval {"error"} if error
- */
 inline constexpr std::string_view SqlInsertNewUserInGame = R"~(
     INSERT INTO game_users(game_id, user_id)
-    VALUES ($1, $2);
-)~";
-/*
- * @brief inserts new user to game_users or tries to join game
- * @param {game_id}
- * @param {user_id}
- * @retval {"inserted"} if inserted into game_users
- * @retval {"joined"} if player already was inserted into game_users
- * @retval {"error"} if error
- */
-inline constexpr std::string_view SqlCheckUserStatusInGame = R"~(
-    INSERT OR IGNORE INTO game_users(game_id, user_id)
     VALUES ($1, $2);
 )~";
 /*
@@ -447,15 +427,11 @@ inline constexpr std::string_view SqlGetAllGames = R"~(
     SELECT id, host_user_id
     FROM games
 )~";
-/*
- * @brief returns user_id by jti token
- * @param {jti} jti token
- * @retval {user_id} 100% only one value
- */
-inline constexpr std::string_view SqlUserIdByJti = R"~(
-    SELECT user_id 
-    FROM auth_tokens tok
-        WHERE jti = $1
+inline constexpr std::string_view SqlPlayerByJti = R"~(
+    SELECT u.id, u.username
+    FROM auth_tokens t
+    JOIN users u ON u.id = t.user_id
+    WHERE t.jti = $1 AND t.expires_at > CURRENT_TIMESTAMP AND t.revoked_at IS NULL
 )~";
 /*
  * @brief checks if host is user_id
@@ -469,15 +445,17 @@ inline constexpr std::string_view SqlCheckHost = R"~(
         WHERE id = $1 AND host_user_id = $2
 )~";
 
-int GameHandler::define_user_id_from_token_(const std::string &token) const {
+ScrabbleGame::RoomPlayer
+GameHandler::player_from_token_(const std::string &token) const {
     const std::string jti = userver::crypto::hash::Sha256(token);
-    storages::sqlite::ResultSet result = sqlite_client_->Execute(
-        storages::sqlite::OperationType::kReadOnly, SqlUserIdByJti.data(), jti);
-    std::optional<int> user_id = std::move(result).AsOptionalSingleField<int>();
-    if (!user_id)
+    auto player =
+        sqlite_client_->Execute(storages::sqlite::OperationType::kReadOnly,
+                                SqlPlayerByJti.data(), jti)
+            .AsOptionalSingleRow<ScrabbleGame::RoomPlayer>();
+    if (!player)
         throw server::handlers::ClientError(
             server::handlers::ExternalBody{"invalid token from user"});
-    return user_id.value();
+    return std::move(*player);
 }
 
 GameHandler::GameAction
@@ -536,8 +514,9 @@ GameHandler::GameHandler(const components::ComponentConfig &config,
                         .Get()) {}
 
 std::string GameHandler::create_game_(server::http::HttpRequest &request,
-                                      const int &user_id,
+                                      const ScrabbleGame::RoomPlayer &host,
                                       ScrabbleGame::Prices prices) const {
+    const int user_id = host.id;
     ScrabbleGame::ScrabbleGame game(word_checker_, std::move(prices));
     LOG_DEBUG() << "create_game_: before select";
     // deleting game if already exists
@@ -564,108 +543,34 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
     LOG_DEBUG() << "create_game_: after insert field extract, new_game_id="
                 << new_game_id;
 
-    auto game_room =
-        std::make_shared<ScrabbleGame::GameRoom>(new_game_id, std::move(game));
-    LOG_DEBUG() << "create_game_: before attach_session";
-    game_room->attach_session(user_id,
-                              std::make_shared<ScrabbleGame::PlayerSession>());
-    LOG_DEBUG() << "create_game_: before new_room";
-    game_storage_client_->new_room(game_room);
+    game_storage_client_->new_room(std::make_shared<ScrabbleGame::GameRoom>(
+        new_game_id, host, std::move(game)));
     LOG_DEBUG() << "create_game_: done";
 
     request.SetResponseStatus(server::http::HttpStatus::OK);
     return std::to_string(new_game_id);
 }
 
-GameHandler::JoinGameResult
-GameHandler::from_string_JoinGameResult(const std::string &str) const {
-    if (str == "joined") {
-        return JoinGameResult::joined;
-    } else if (str == "inserted") {
-        return JoinGameResult::inserted;
-    } else if (str == "error") {
-        return JoinGameResult::error;
-    }
-    return JoinGameResult::error;
-}
-
-/*
- * @brief returns one field with 1, if user already joined game
- * @param {game_id}
- * @param {user_id}
- */
-inline constexpr std::string_view SqlCheckIfUserAlreadyJoined = R"~(
-    SELECT 1 FROM game_users
-    WHERE game_id = $1 AND user_id = $2
-)~";
-
-// /*
-//  * @brief checks if user has already joined the game
-//  * @retval {0} not joined
-//  * @retval {1} joined
-//  */
-// bool GameHandler::check_if_already_joined_(const int &game_id,
-//                                            const int &user_id) const {
-//     storages::sqlite::ResultSet result = sqlite_client_->Execute(
-//         userver::storages::sqlite::OperationType::kReadWrite,
-//         SqlCheckIfUserAlreadyJoined.data(), game_id, user_id);
-//     std::optional<int> field =
-//     std::move(result).AsOptionalSingleField<int>(); if (!field)
-//         return 0;
-//     return 1;
-// }
-
 std::string GameHandler::join_game_(server::http::HttpRequest &request,
-                                    const int &user_id) const {
-    // user joins game, all of his other games should end if he hosts any
-    // if he already joined game then he just receives game_id
-    // otherwise he appended to game_users, then receives game_id
-    formats::json::Value json =
-        userver::formats::json::FromString(request.RequestBody());
+                                    const ScrabbleGame::RoomPlayer &player) const {
+    const auto json = formats::json::FromString(request.RequestBody());
     const int game_id = json["game_id"].As<int>();
-
     auto game = game_storage_client_->get_game_room(game_id);
-
-    if (!game || !game->session_open())
+    if (!game)
         throw server::handlers::ClientError{
             server::handlers::ExternalBody{"Game is no longer available"}};
 
-    if (game->check_for_user(user_id) != -1) {
-        request.SetResponseStatus(server::http::HttpStatus::OK);
-        return std::to_string(game_id);
-    }
+    const bool joined = game->join(player, [&] {
+        sqlite_client_->Execute(storages::sqlite::OperationType::kReadWrite,
+                                SqlInsertNewUserInGame.data(), game_id, player.id);
+    });
+    if (!joined)
+        throw server::handlers::ClientError{
+            server::handlers::ExternalBody{"Game is full"}};
 
-    storages::sqlite::ResultSet result = sqlite_client_->Execute(
-        userver::storages::sqlite::OperationType::kReadWrite,
-        SqlInsertNewUserInGame.data(), game_id, user_id);
-    // TODO: make check for max players, make all other games of player end
-
-    auto session = std::make_shared<ScrabbleGame::PlayerSession>();
-    game->attach_session(user_id, session);
-
-    const JoinGameResult join_game_result = JoinGameResult::joined;
-
-    switch (join_game_result) {
-    case JoinGameResult::joined:
-        request.SetResponseStatus(server::http::HttpStatus::OK);
-        return std::to_string(game_id);
-    case JoinGameResult::inserted:
-        request.SetResponseStatus(server::http::HttpStatus::OK);
-        return std::to_string(game_id);
-    case JoinGameResult::error:
-        request.SetResponseStatus(server::http::HttpStatus::kBadRequest);
-        return {"NotJoined"};
-    }
-
-    request.SetResponseStatus(server::http::HttpStatus::kInternalServerError);
-    return {};
+    request.SetResponseStatus(server::http::HttpStatus::OK);
+    return std::to_string(game_id);
 }
-
-// formats::json::ValueBuilder GameHandler::json_default_init_(const int&
-// game_id) const
-// {
-//
-// }
 
 std::string GameHandler::start_game_(server::http::HttpRequest &request,
                                      const int &user_id) const {
@@ -677,15 +582,9 @@ std::string GameHandler::start_game_(server::http::HttpRequest &request,
     std::shared_ptr<ScrabbleGame::GameRoom> game =
         game_storage_client_->get_game_room(game_id);
 
-    if (!game || !game->start())
+    if (!game || !game->start(user_id))
         throw server::handlers::ClientError{
             server::handlers::ExternalBody{"Game is not ready to start"}};
-
-    // TODO: check if user is host
-    //
-    // TODO: make it ongoing in sql
-    //
-    // return ok if all is good
 
     request.SetResponseStatus(server::http::HttpStatus::OK);
     return std::to_string(game_id);
@@ -758,7 +657,7 @@ std::string GameHandler::list_games_(server::http::HttpRequest &request) const {
     for (const auto &game_info : list_games_info) {
         // SQLite survives a container restart, but active rooms live in memory.
         auto room = game_storage_client_->get_game_room(game_info.game_id);
-        if (!room || !room->session_open())
+        if (!room)
             continue;
         formats::json::ValueBuilder vb_game_info;
         vb_game_info["game_id"] = game_info.game_id;
@@ -783,14 +682,12 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     formats::json::Value json =
         userver::formats::json::FromString(request.RequestBody());
     const std::string action = json["action"].As<std::string>();
-    const int user_id =
-        define_user_id_from_token_(json["token"].As<std::string>());
-    // TODO: change throw to kBadRequest inside define_user_id_from_token_
+    const auto player = player_from_token_(json["token"].As<std::string>());
 
     LOG_DEBUG() << "action = " << action;
-    LOG_DEBUG() << "user_id = " << user_id;
+    LOG_DEBUG() << "user_id = " << player.id;
 
-    const GameProfiles profiles{sqlite_client_, user_id};
+    const GameProfiles profiles{sqlite_client_, player.id};
     const auto respond = [&request](const formats::json::Value &value) {
         request.GetHttpResponse().SetContentType(
             userver::http::content_type::kApplicationJson);
@@ -799,7 +696,7 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     switch (from_string_GameAction(action)) {
     case GameAction::create:
         // Resolve and validate the field before replacing the host's room.
-        return create_game_(request, user_id, profiles.ForGame(json));
+        return create_game_(request, player, profiles.ForGame(json));
     case GameAction::create_helper_field:
         return respond(FieldJson(ReadDefaultField(json)).ExtractValue());
     case GameAction::list_profiles:
@@ -813,11 +710,11 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
         profiles.Delete(json);
         return respond(profiles.List());
     case GameAction::join:
-        return join_game_(request, user_id);
+        return join_game_(request, player);
     case GameAction::start:
-        return start_game_(request, user_id);
+        return start_game_(request, player.id);
     case GameAction::end:
-        return end_game_(request, user_id);
+        return end_game_(request, player.id);
     case GameAction::list:
         return list_games_(request);
     }

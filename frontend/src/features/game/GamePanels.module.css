@@ -18,8 +18,9 @@
 .list { display: grid; gap: 8px; margin: 14px 0; }
 .player, .count { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px; }
 .player { background: #f3f6fc; border-radius: 10px; padding: 10px 12px; font-weight: 700; }
+.player span { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
 .player[aria-current=true] { background: #e5f7ef; color: var(--green); }
-.player[aria-current=true] span::before { content: ''; display: inline-block; margin-right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #22a273; }
+.player[aria-current=true]::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #22a273; }
 .player strong { font-size: 20px; }
 .count { font-weight: 600; color: var(--muted); }
 .count strong { font-size: 17px; color: var(--ink); }

@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { bonuses } from './field'
+import { bonuses, tileInfo } from './field'
 import styles from './field.module.css'
 
 type FieldGridProps = {
@@ -41,12 +41,13 @@ export function FieldGrid({ label, prices, enabled, onCell, tileAt }: FieldGridP
           const code = prices[x][y]
           const bonus = bonuses[code]
           const tile = tileAt?.(x, y)
+          const info = tile && tileInfo(tile.letter)
           const state = tile ? (tile.pending ? 'pending' : 'placed') : 'empty'
           const disabled = !enabled || state === 'placed'
-          const title = tile ? tile.letter + (tile.pending ? ', вернуть в руку' : '') : bonus.label
+          const title = (info?.label ?? bonus.label) + (tile?.pending ? ', вернуть в руку' : '')
           return (
-            <button key={i} type="button" className={styles.cell + (tile ? '' : ' ' + styles.bonus)}
-              data-x={x} data-y={y} data-state={state} data-bonus={code}
+            <button key={i} type="button" className={styles.cell + ' ' + (tile ? styles.face : styles.bonus)}
+              data-x={x} data-y={y} data-state={state} data-bonus={code} data-points={info?.points}
               tabIndex={i === active && enabled ? 0 : -1} aria-disabled={disabled}
               aria-label={'Столбец ' + (x + 1) + ', ряд ' + (y + 1) + ', ' + title}
               title={title} onFocus={() => setFocus(i)} onKeyDown={event => moveFocus(event, i)}

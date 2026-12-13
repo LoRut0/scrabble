@@ -34,7 +34,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
 
   function changeDraft(tiles: Placement[]) {
     dispatch({ type: 'draft', tiles })
-    if (tiles.length) send(placement(tiles))
+    send(placement(tiles))
   }
 
   function clickCell(x: number, y: number) {
@@ -55,7 +55,8 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
         <div className={styles.heading}>
           <h1>Игра №{id}</h1>
           <span role="status" className={styles.connection} data-connected={connected}>
-            {connected ? 'Онлайн' : status === 'closed' ? 'Соединение закрыто' : 'Подключение…'}
+            {connected ? 'Онлайн' : status === 'closed' ? 'Соединение закрыто'
+              : status === 'reconnecting' ? 'Переподключение…' : 'Подключение…'}
           </span>
         </div>
 
@@ -79,6 +80,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                       </>
                     )}
                     {status === 'connecting' && <p>{error || 'Подключение…'}</p>}
+                    {status === 'reconnecting' && <p>Связь прервалась. Подключаемся к игре снова…</p>}
                     {status === 'closed' && (
                       <>
                         <h2>Соединение с игрой закрыто</h2>
@@ -107,7 +109,9 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
           <Controls state={state} onSend={submit} onReset={() => changeDraft([])}
             onSwap={() => dispatch({ type: 'swap' })} />
         </div>
-        {connected && <p className={styles.warning}>Выход или обновление страницы завершит игру для обоих игроков.</p>}
+        {playing && snapshot?.public.players.some(player => player.connected === false) && (
+          <p className={styles.warning} aria-live="polite">Соперник не в сети. Он сможет вернуться в игру.</p>
+        )}
       </main>
     </>
   )

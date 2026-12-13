@@ -8,7 +8,7 @@ function snapshot(score?: number, width = DEFAULT_SIZE, height = DEFAULT_SIZE): 
     ongoing: true,
     public: {
       current_player: score === undefined ? 1 : 0,
-      players: [{ id: 5, score: 0 }, { id: 6, score: 0 }],
+      players: [{ id: 5, nick: 'Alice', score: 0 }, { id: 6, nick: 'Bob', score: 0 }],
       bag_size: 117,
       width,
       height,
@@ -67,6 +67,43 @@ describe('game protocol', () => {
 })
 
 describe('local draft', () => {
+  it('restores a private draft once per connection and keeps duplicate letters distinct', () => {
+    const frame = snapshot(4)
+    frame.private.pending_tiles = [{ x: 1, y: 0, letter: 'А' }, { x: 0, y: 0, letter: 'А' }]
+    const fresh = receive(initialState, frame)
+    expect(placement(fresh.draft)).toEqual({ action: 'place', coordinates: [[1, 0], [0, 0]], letters: 'АА' })
+    expect(fresh.draft.map(tile => tile.handIndex)).toEqual([0, 1])
+    expect(canSubmit(fresh)).toBe(true)
+    const cleared = gameReducer(fresh, { type: 'draft', tiles: [] })
+    expect(receive(cleared, frame).draft).toEqual([])
+
+    const sending = gameReducer(fresh, { type: 'send', command: { action: 'submit' } })
+    const reconnecting = gameReducer(sending, { type: 'reconnecting' })
+    expect(editCell(reconnecting, 0, 0)).toBeNull()
+    expect(canSubmit(reconnecting)).toBe(false)
+    const resumed = receive(reconnecting, frame)
+    expect(resumed.submitting).toBeNull()
+    expect(resumed.draft).toEqual(fresh.draft)
+    expect(canSubmit(resumed)).toBe(true)
+    const advanced = receive(reconnecting, snapshot())
+    expect(advanced.draft).toEqual([])
+    expect(canSubmit(advanced)).toBe(false)
+  })
+
+  it('restores an incomplete word but never submits a draft that cannot be reconstructed', () => {
+    const frame = snapshot(-1)
+    frame.private.pending_tiles = [{ x: 0, y: 0, letter: 'Т' }]
+    const partial = receive(initialState, frame)
+    expect(partial.draft).toHaveLength(1)
+    expect(canSubmit(partial)).toBe(false)
+    frame.private.pending_score = 5
+    frame.private.pending_tiles.push({ x: 1, y: 0, letter: 'Т' })
+    expect(receive(initialState, frame).draft).toEqual([])
+    frame.private.pending_tiles[1].letter = 'А'
+    frame.public.letters[1][0] = 'О'
+    expect(receive(initialState, frame).draft).toEqual([])
+  })
+
   it('allows the last cell of a tall board and rejects out-of-bounds coordinates', () => {
     const state = receive(initialState, snapshot(-1, 2, MAX_SIZE))
     const selected = { ...state, selected: 0 }

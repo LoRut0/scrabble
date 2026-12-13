@@ -11,9 +11,9 @@ export function Players({ snapshot }: { snapshot: Snapshot | null }) {
     <section className={ui.panel + ' ' + styles.players}>
       <h2><UsersRound size={19} />Игроки</h2>
       <div className={styles.list}>
-        {room?.players.map(({ id, score }, index) => (
+        {room?.players.map(({ id, nick, score }, index) => (
           <div className={styles.player} key={id} aria-current={index === room.current_player}>
-            <span>Игрок #{id}</span>
+            <span>{nick ?? `Игрок #${id}`}</span>
             <strong>{score}</strong>
           </div>
         ))}
@@ -85,7 +85,7 @@ export function Controls({ state, onSend, onReset, onSwap }: ControlsProps) {
           <button className={ui.secondary} onClick={() => onSend({ action: 'pass' })} disabled={!enabled}>
             <SkipForward size={17} />Пас
           </button>
-          <button className={ui.secondary} onClick={onSwap} disabled={!playing}>
+          <button className={ui.secondary} onClick={onSwap} disabled={!enabled}>
             <Shuffle size={17} />Поменять фишки
           </button>
         </>
