@@ -1,9 +1,12 @@
 import { z } from 'zod'
+import { fieldSchema, MAX_SIZE, type Field } from './field'
 
 const room = z.object({
   game_id: z.int().positive(),
   host_user_name: z.string(),
   num_of_users: z.int().nonnegative(),
+  width: fieldSchema.shape.width.optional(),
+  height: fieldSchema.shape.height.optional(),
 })
 const roomList = z.union([
   z.object({ game_info_list: z.array(room) }),
@@ -11,6 +14,25 @@ const roomList = z.union([
 ])
 export type Room = z.infer<typeof room>
 export type Session = { token: string; nick: string }
+
+export const MAX_PROFILES = 10
+export const PROFILE_NAME_LIMIT = 40
+const profileId = z.int().nonnegative()
+const profile = fieldSchema.safeExtend({ profile_id: profileId, name: z.string().min(1) })
+const profileList = z.object({
+  profiles: z.array(profile).min(1).max(MAX_PROFILES + 1),
+  favorite_profile_id: profileId,
+  saved_profile_id: z.int().positive().optional(),
+}).refine(({ profiles, favorite_profile_id, saved_profile_id }) => {
+  const ids = new Set(profiles.map(item => item.profile_id))
+  return ids.size === profiles.length && ids.has(0) && ids.has(favorite_profile_id)
+    && (saved_profile_id === undefined || ids.has(saved_profile_id))
+})
+export type ProfileList = z.infer<typeof profileList>
+export type ProfileAction =
+  | ({ action: 'save-profile'; profile_id?: number; name: string } & Field)
+  | { action: 'save-profile'; profile_id: number; name: string }
+  | { action: 'favorite-profile' | 'delete-profile'; profile_id: number }
 
 export const gameId = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().positive())
 
@@ -24,6 +46,15 @@ const messages: Record<string, string> = {
   'User is not host': 'Завершить игру может только создатель.',
   'Game is no longer available': 'Комната уже закрыта. Обновите список игр.',
   'Game is not ready to start': 'Чтобы начать игру, дождитесь второго игрока.',
+  'Invalid field dimensions': `Ширина и высота должны быть целыми числами от 1 до ${MAX_SIZE}.`,
+  'Invalid prices': 'Проверьте размер матрицы бонусов и коды клеток от 0 до 4.',
+  'Invalid profile name': `Укажите название от 1 до ${PROFILE_NAME_LIMIT} символов без управляющих знаков. Название Default занято.`,
+  'Invalid profile id': 'Выберите профиль игры из списка.',
+  'Profile not found': 'Профиль больше недоступен. Откройте настройки заново.',
+  'Profile limit reached': `Можно сохранить до ${MAX_PROFILES} своих профилей. Для нового профиля удалите один из старых.`,
+  'Default profile is read-only': 'Профиль Default нельзя изменить или удалить.',
+  'Conflicting field settings': 'Выберите профиль игры или передайте настройки поля отдельно.',
+  'Profile name already exists': 'У вас уже есть профиль с таким названием.',
   'Not your move': 'Сейчас ход соперника.',
   'Game has not started': 'Игра ещё не началась.',
   'Tiles are not in line': 'Поставьте фишки в один ряд по горизонтали или вертикали.',
@@ -31,6 +62,8 @@ const messages: Record<string, string> = {
   'No word formed': 'Добавьте букву, чтобы получилось слово.',
   'Word does not exist': 'Словарь не допускает такое слово.',
   'Invalid placement': 'Проверьте расположение фишек.',
+  'Coordinates out of board': 'Фишка выходит за границы поля.',
+  'Score too high': 'Слишком много очков за ход. Измените раскладку.',
   'Invalid tiles': 'Не удалось обменять выбранные фишки.',
   'Coordinates already occupied by another Tile': 'Клетка уже занята.',
 }
@@ -73,8 +106,26 @@ export async function listRooms(token: string, signal: AbortSignal) {
   return 'game_info_list' in list ? list.game_info_list : list.game_unfo_list
 }
 
+export async function getFieldTemplate(token: string, width: number, height: number, signal: AbortSignal) {
+  const data = await post('/game', { token, action: 'create-helper-field', width, height }, signal)
+  return fieldSchema.refine(field => field.width === width && field.height === height).parse(JSON.parse(data))
+}
+
+export async function gameProfiles(token: string, request: ProfileAction | { action: 'list-profiles' }, signal?: AbortSignal) {
+  const data = await post('/game', { ...request, token }, signal)
+  const result = profileList.parse(JSON.parse(data))
+  if (request.action === 'save-profile' && result.saved_profile_id === undefined) {
+    throw new Error('В ответе сервера отсутствует номер сохранённого профиля.')
+  }
+  return result
+}
+
+export type GameSettings =
+  | { profile_id: number; width?: never; height?: never; prices?: never }
+  | (Partial<Field> & { profile_id?: never })
+
 export type RoomAction =
-  | { action: 'create' }
+  | ({ action: 'create' } & GameSettings)
   | { action: 'join' | 'start' | 'end'; game_id: number }
 
 export async function updateRoom(token: string, request: RoomAction) {

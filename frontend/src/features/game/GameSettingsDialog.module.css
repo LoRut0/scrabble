@@ -1,0 +1,85 @@
+.dialog {
+  width: min(760px, 100% - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: clamp(16px, 3vw, 26px);
+  color: var(--ink);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.dialog[data-preview=true] { width: min(568px, 100% - 24px); }
+.dialog::backdrop { background: #12244366; }
+.heading, .actions, .summary, .profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.heading { justify-content: space-between; flex-wrap: nowrap; margin-bottom: 16px; }
+.heading h2 { font-size: 20px; }
+.close {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  color: var(--muted);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.close:hover:enabled { color: var(--ink); background: #f2f6fd; }
+.profile { align-items: flex-end; }
+.label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  flex: 1 1 240px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.label select, .label input {
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  background-color: white;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  border: 1px solid #c5d0e3;
+  border-radius: 9px;
+  padding-inline: 10px;
+}
+.label select { text-overflow: ellipsis; cursor: pointer; }
+.label input[aria-invalid=true] { border-color: var(--red); }
+.dialog .hint { margin: 10px 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.summary {
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.summary span:first-child { font-weight: 700; }
+.dialog .favorite { color: var(--blue-dark); }
+.dialog .favorite[aria-pressed=true] {
+  background-color: #eff4ff;
+  color: var(--blue-dark);
+  border-color: #d3defb;
+}
+.dialog .favorite[aria-pressed=true] svg { color: var(--blue); }
+.preview {
+  --field-max-height: min(44dvh, 360px);
+  max-width: 360px;
+  margin: 16px auto;
+}
+@media (max-width: 660px) {
+  .heading h2 { font-size: 18px; }
+  .profile > button { width: 100%; }
+  .actions button { padding-inline: 10px; font-size: 14px; flex-grow: 1; }
+}

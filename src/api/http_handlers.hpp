@@ -133,7 +133,10 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
                               server::request::RequestContext &) const override;
 
   private:
-    enum class GameAction { join, create, end, start, list };
+    enum class GameAction {
+        join, create, create_helper_field, end, start, list,
+        list_profiles, save_profile, favorite_profile, delete_profile
+    };
     GameAction from_string_GameAction(const std::string &str) const;
 
     /*
@@ -142,7 +145,8 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
      * @returns new game id in body
      */
     std::string create_game_(server::http::HttpRequest &request,
-                             const int &user_id) const;
+                             const int &user_id,
+                             ScrabbleGame::Prices prices) const;
     /*
      * @brief adds user to game players
      * @param {"token"} user token

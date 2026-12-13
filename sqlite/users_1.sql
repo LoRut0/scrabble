@@ -1,10 +1,11 @@
 PRAGMA foreign_keys = ON;
+BEGIN IMMEDIATE;
 
 /* =======================
    Пользователи и доступ
    ======================= */
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     username        TEXT NOT NULL UNIQUE,
     display_name    TEXT,
@@ -17,7 +18,7 @@ CREATE TABLE users (
 
 --TODO: failed_login_count add
 -- Хеши паролей и настройки MFA
-CREATE TABLE user_credentials (
+CREATE TABLE IF NOT EXISTS user_credentials (
     user_id             INTEGER PRIMARY KEY,
     password_hash       BLOB NOT NULL,
     last_login_at       DATETIME,
@@ -25,7 +26,7 @@ CREATE TABLE user_credentials (
 );
 
 -- Управляемые сессии/refresh-токены (revocation, logout, device list)
-CREATE TABLE auth_tokens (
+CREATE TABLE IF NOT EXISTS auth_tokens (
     jti         TEXT PRIMARY KEY,
     user_id     INTEGER NOT NULL,
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -36,18 +37,31 @@ CREATE TABLE auth_tokens (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_auth_tokens_user
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_user
     ON auth_tokens(user_id);
 
-CREATE INDEX idx_auth_tokens_expires
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_expires
     ON auth_tokens(expires_at);
 
 /* =======================
    Игровые сущности
    ======================= */
 
--- Партия (метаданные). Текущее «живое» состояние — в Redis.
-CREATE TABLE games (
+-- Default (id 0) формируется сервером. Без отметки избранного выбран Default.
+CREATE TABLE IF NOT EXISTS game_profiles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+    field_json  TEXT NOT NULL,
+    is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+    UNIQUE (user_id, name)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_game_profiles_favorite
+    ON game_profiles(user_id) WHERE is_favorite = 1;
+
+-- Партия хранит собственную копию настроек в памяти сервера.
+CREATE TABLE IF NOT EXISTS games (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     host_user_id INTEGER NOT NULL UNIQUE,
     FOREIGN KEY (host_user_id) REFERENCES users(id)
@@ -56,7 +70,7 @@ CREATE TABLE games (
     --TODO: add lang column
 );
 
-CREATE TABLE game_users (
+CREATE TABLE IF NOT EXISTS game_users (
     game_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
     PRIMARY KEY (game_id, user_id),
@@ -69,7 +83,7 @@ CREATE TABLE game_users (
    ======================= */
 
 -- Агрегированная статистика пользователя
-CREATE TABLE user_stats (
+CREATE TABLE IF NOT EXISTS user_stats (
     user_id           INTEGER PRIMARY KEY,
     games_played      INTEGER NOT NULL DEFAULT 0,
     wins              INTEGER NOT NULL DEFAULT 0,
@@ -82,7 +96,7 @@ CREATE TABLE user_stats (
 );
 
 -- История результатов по партиям (для отчётов/таблиц лидеров)
-CREATE TABLE game_results (
+CREATE TABLE IF NOT EXISTS game_results (
     game_id   INTEGER NOT NULL,
     user_id   INTEGER NOT NULL,
     place     INTEGER NOT NULL,
@@ -92,5 +106,7 @@ CREATE TABLE game_results (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_results_user
+CREATE INDEX IF NOT EXISTS idx_results_user
     ON game_results(user_id);
+
+COMMIT;

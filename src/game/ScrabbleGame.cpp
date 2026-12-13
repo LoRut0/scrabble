@@ -3,15 +3,65 @@
 #include <algorithm>
 #include <codecvt>
 #include <cstddef>
+#include <limits>
 #include <locale>
 #include <optional>
 #include <string>
+#include <utility>
 #include <userver/components/component_base.hpp>
 #include <userver/formats/json/value_builder.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/handlers/exceptions.hpp>
 
 namespace ScrabbleGame {
+
+namespace {
+
+int LetterPoints(char32_t letter) {
+    switch (letter) {
+    case U'А':
+    case U'Е':
+    case U'И':
+    case U'Н':
+    case U'О':
+        return 1;
+    case U'В':
+    case U'Д':
+    case U'Й':
+    case U'К':
+    case U'Л':
+    case U'М':
+    case U'П':
+    case U'Р':
+    case U'С':
+    case U'Т':
+        return 2;
+    case U'Б':
+    case U'Г':
+    case U'У':
+    case U'Я':
+        return 3;
+    case U'Ж':
+    case U'З':
+    case U'Х':
+    case U'Ч':
+    case U'Ы':
+    case U'Ь':
+        return 5;
+    case U'Ф':
+    case U'Ц':
+    case U'Ш':
+    case U'Щ':
+    case U'Ъ':
+    case U'Э':
+    case U'Ю':
+        return 10;
+    default:
+        return 0;
+    }
+}
+
+} // namespace
 
 Randomizer::Randomizer(const int &bag_size, const int &jokers_num)
     : bag_size(bag_size), jokers_num(jokers_num), current_max(bag_size) {
@@ -38,26 +88,23 @@ int Randomizer::decrement_random_tile() {
 }
 
 ScrabbleGame::ScrabbleGame(
-    std::function<bool(const std::u32string &word)> word_checker,
+    std::function<bool(const std::u32string &word)> word_checker, Prices prices,
     const int &tiles_max, const int &players_num, const int &bag_size,
     const int &jokers_num, const std::array<char32_t, 128> &default_tiles)
     : players_max_(players_num),
-      state_(tiles_max, bag_size, jokers_num, default_tiles),
-      word_checker(word_checker) {};
+      state_(tiles_max, bag_size, jokers_num, default_tiles, std::move(prices)),
+      word_checker(std::move(word_checker)) {}
 
 // TODO: players_num should migrate to GameRoom or not...
 GameState::GameState(const int &tiles_max, const int &bag_size,
                      const int &jokers_num,
-                     const std::array<char32_t, 128> &default_tiles)
+                     const std::array<char32_t, 128> &default_tiles,
+                     Prices prices)
     : TILES_MAX_IN_HAND(tiles_max),
-      board_letters(
-          15, std::vector<std::optional<char32_t>>(15)) // 15 is board dimension
-      ,
-      board_prices(15, std::vector<int>(15, -1)),
-      randomizer(bag_size, jokers_num) {
+      board_letters(prices.size(), Letters::value_type(prices.at(0).size())),
+      board_prices(std::move(prices)), randomizer(bag_size, jokers_num) {
     bag.resize(bag_size);
     FillBag_(bag_size, jokers_num, default_tiles);
-    // TODO: dimensions of board must be settable
 }
 
 void GameState::FillBag_(const int &bag_size, const int &jokers_num,
@@ -104,182 +151,126 @@ char32_t GameState::DrawTile_() {
 }
 
 std::string ScrabbleGame::TilesCheck_() {
-    auto &coordinates = state_.new_tiles_coordinates;
-    auto &tiles = state_.new_letters;
-
+    const auto &coordinates = state_.new_tiles_coordinates;
     if (coordinates.empty())
         return "No tiles to place";
 
-    // Validate every coordinate is well-formed and inside the board before we
-    // ever index into the board, so bad client input can't cause out-of-range
-    // access (which would be UB / an abort, not a catchable error).
-    const int board_w = static_cast<int>(state_.board_letters.size());
-    for (const auto &c : coordinates) {
-        if (c.size() < 2)
-            return "Malformed coordinate";
-        const int x = c[0];
-        const int y = c[1];
-        if (x < 0 || x >= board_w || y < 0 ||
-            y >= static_cast<int>(state_.board_letters[x].size()))
-            return "Coordinates out of board";
-    }
-
-    auto new_board = state_.board_letters;
-
     bool horizontal = true;
     bool vertical = true;
-    const std::vector<int> &first = coordinates[0];
-    for (size_t i = 1; i < coordinates.size(); i++) {
-        if (coordinates[i][0] != first[0])
-            vertical = false;
-        if (coordinates[i][1] != first[1])
-            horizontal = false;
+    const auto &first = coordinates.front();
+    for (const auto &tile : coordinates) {
+        if (tile.size() != 2)
+            return "Malformed coordinate";
+        if (tile[0] < 0 || tile[0] >= width() || tile[1] < 0 ||
+            tile[1] >= height())
+            return "Coordinates out of board";
+        horizontal = horizontal && tile[1] == first[1];
+        vertical = vertical && tile[0] == first[0];
     }
-
     if (!vertical && !horizontal)
         return "Tiles are not in line";
 
-    for (size_t i = 0; i < coordinates.size(); i++) {
-        const auto &tile_coords = coordinates[i];
-
-        if (new_board[tile_coords[0]][tile_coords[1]])
+    auto board = state_.board_letters;
+    for (size_t i = 0; i < coordinates.size(); ++i) {
+        const auto &tile = coordinates[i];
+        auto &cell = board[tile[0]][tile[1]];
+        if (cell)
             return "Coordinates already occupied by another Tile";
-
-        new_board[tile_coords[0]][tile_coords[1]] = tiles[i];
+        cell = state_.new_letters[i];
     }
 
-    // GetNewWords_ reads the main word through the first new tile. All
-    // remaining tiles must belong to that same run, even in arbitrary order.
-    const int axis = horizontal ? 0 : 1;
-    const auto [start, end] = std::minmax_element(
-        coordinates.begin(), coordinates.end(),
-        [axis](const auto &a, const auto &b) { return a[axis] < b[axis]; });
-    for (int i = (*start)[axis]; i <= (*end)[axis]; ++i) {
-        if (!(horizontal ? new_board[i][first[1]] : new_board[first[0]][i]))
-            return "Tiles have gaps";
-    }
-
-    const auto words =
-        GetNewWords_(new_board, coordinates, horizontal);
-    if (words.empty())
-        return "No word formed";
-
-    int score = 0;
-    for (const auto &word : words) {
-        if (!word_checker(word)) {
-            state_.score = -1;
-            return "Word does not exist";
+    if (coordinates.size() == 1) {
+        const int x = first[0];
+        const int y = first[1];
+        const bool has_neighbor = (x > 0 && board[x - 1][y]) ||
+                                  (x + 1 < width() && board[x + 1][y]) ||
+                                  (y > 0 && board[x][y - 1]) ||
+                                  (y + 1 < height() && board[x][y + 1]);
+        if (!has_neighbor)
+            return "No word formed";
+    } else {
+        // The main word must cover all new tiles, including any old letters
+        // between them. The client can place the tiles in any order.
+        const int axis = horizontal ? 0 : 1;
+        const auto [start, end] = std::minmax_element(
+            coordinates.begin(), coordinates.end(),
+            [axis](const auto &a, const auto &b) { return a[axis] < b[axis]; });
+        for (int i = (*start)[axis]; i <= (*end)[axis]; ++i) {
+            if (!(horizontal ? board[i][first[1]] : board[first[0]][i]))
+                return "Tiles have gaps";
         }
-        score += calculate_score_(word);
     }
+
+    // Score the main word once, then each crossing word independently.
+    int score = 0;
+    if (auto error = ScoreWord_(board, first, horizontal, score); !error.empty())
+        return error;
+    for (const auto &tile : coordinates) {
+        if (auto error = ScoreWord_(board, tile, !horizontal, score);
+            !error.empty())
+            return error;
+    }
+    if (!state_.playersState.empty() &&
+        state_.playersState[state_.current_player].score >
+            std::numeric_limits<int>::max() - score)
+        return "Score too high";
 
     state_.score = score;
-    return "";
+    return {};
 }
 
-int ScrabbleGame::calculate_score_(const std::u32string &word) const {
-    int score = 0;
-    for (const char32_t &letter : word) {
-        switch (letter) {
-        case U'А':
-            score += 1;
+std::string ScrabbleGame::ScoreWord_(const Letters &board,
+                                     const std::vector<int> &tile,
+                                     bool horizontal, int &score) const {
+    const int dx = horizontal ? 1 : 0;
+    const int dy = horizontal ? 0 : 1;
+    int x = tile[0];
+    int y = tile[1];
+    while (x >= dx && y >= dy && board[x - dx][y - dy]) {
+        x -= dx;
+        y -= dy;
+    }
+
+    std::u32string word;
+    int sum = 0;
+    int multiplier = 1;
+    constexpr int max_score = std::numeric_limits<int>::max();
+    for (; x < width() && y < height() && board[x][y]; x += dx, y += dy) {
+        const char32_t letter = *board[x][y];
+        word.push_back(letter);
+        int points = LetterPoints(letter);
+        // Only a tile added by this move activates its square's bonus.
+        const auto bonus = state_.board_letters[x][y]
+                               ? Bonus::None
+                               : static_cast<Bonus>(state_.board_prices[x][y]);
+        switch (bonus) {
+        case Bonus::None:
             break;
-        case U'Б':
-            score += 3;
+        case Bonus::DoubleLetter:
+            points *= 2;
             break;
-        case U'В':
-            score += 2;
+        case Bonus::TripleLetter:
+            points *= 3;
             break;
-        case U'Г':
-            score += 3;
-            break;
-        case U'Д':
-            score += 2;
-            break;
-        case U'Е':
-            score += 1;
-            break;
-        case U'Ж':
-            score += 5;
-            break;
-        case U'З':
-            score += 5;
-            break;
-        case U'И':
-            score += 1;
-            break;
-        case U'Й':
-            score += 2;
-            break;
-        case U'К':
-            score += 2;
-            break;
-        case U'Л':
-            score += 2;
-            break;
-        case U'М':
-            score += 2;
-            break;
-        case U'Н':
-            score += 1;
-            break;
-        case U'О':
-            score += 1;
-            break;
-        case U'П':
-            score += 2;
-            break;
-        case U'Р':
-            score += 2;
-            break;
-        case U'С':
-            score += 2;
-            break;
-        case U'Т':
-            score += 2;
-            break;
-        case U'У':
-            score += 3;
-            break;
-        case U'Ф':
-            score += 10;
-            break;
-        case U'Х':
-            score += 5;
-            break;
-        case U'Ц':
-            score += 10;
-            break;
-        case U'Ч':
-            score += 5;
-            break;
-        case U'Ш':
-            score += 10;
-            break;
-        case U'Щ':
-            score += 10;
-            break;
-        case U'Ъ':
-            score += 10;
-            break;
-        case U'Ы':
-            score += 5;
-            break;
-        case U'Ь':
-            score += 5;
-            break;
-        case U'Э':
-            score += 10;
-            break;
-        case U'Ю':
-            score += 10;
-            break;
-        case U'Я':
-            score += 3;
+        case Bonus::DoubleWord:
+        case Bonus::TripleWord: {
+            const int factor = bonus == Bonus::DoubleWord ? 2 : 3;
+            if (multiplier > max_score / factor)
+                return "Score too high";
+            multiplier *= factor;
             break;
         }
+        }
+        sum += points;
     }
-    return score;
+    if (word.size() < 2)
+        return {};
+    if (!word_checker(word))
+        return "Word does not exist";
+    if (sum > (max_score - score) / multiplier)
+        return "Score too high";
+    score += sum * multiplier;
+    return {};
 }
 
 std::string
@@ -323,46 +314,15 @@ int ScrabbleGame::SubmitWord() {
     return score;
 }
 
-std::vector<std::u32string> ScrabbleGame::GetNewWords_(
-    std::vector<std::vector<std::optional<char32_t>>> &new_board_letters,
-    std::vector<std::vector<int>> &coordinates, const bool &horizontal) {
-    // TODO: may be better to have possibility to place tiles not in a row
-    std::vector<std::u32string> words;
-    if (horizontal) {
-        // horizontal check
-        {
-            std::u32string word =
-                horizontal_check_(new_board_letters, coordinates[0]);
-            if (word.size() > 1)
-                words.push_back(word);
-        }
-        // vertical checks
-        for (size_t i = 0; i < coordinates.size(); i++) {
-            std::u32string word =
-                vertical_check_(new_board_letters, coordinates[i]);
-            if (word.size() > 1)
-                words.push_back(word);
-        }
-    } else {
-        // horizontal check
-        for (size_t i = 0; i < coordinates.size(); i++) {
-            std::u32string word =
-                horizontal_check_(new_board_letters, coordinates[i]);
-            if (word.size() > 1)
-                words.push_back(word);
-        }
-        // vertical checks
-        {
-            std::u32string word =
-                vertical_check_(new_board_letters, coordinates[0]);
-            if (word.size() > 1)
-                words.push_back(word);
-        }
-    }
-    return words;
+const GameState &ScrabbleGame::get_game_state() const { return state_; }
+
+int ScrabbleGame::width() const {
+    return static_cast<int>(state_.board_prices.size());
 }
 
-GameState ScrabbleGame::get_game_state() { return state_; }
+int ScrabbleGame::height() const {
+    return static_cast<int>(state_.board_prices.front().size());
+}
 
 std::vector<char32_t> ScrabbleGame::get_player_hand(const int64_t id) {
     auto it = std::ranges::find(state_.players, id);
@@ -373,52 +333,6 @@ std::vector<char32_t> ScrabbleGame::get_player_hand(const int64_t id) {
                 << " players.size()=" << state_.players.size()
                 << " playersState.size()=" << state_.playersState.size();
     return state_.playersState[idx].hand;
-}
-
-std::u32string ScrabbleGame::horizontal_check_(
-    std::vector<std::vector<std::optional<char32_t>>> &new_board_letters,
-    std::vector<int> &tile_coords) {
-    std::u32string word;
-    const int &tile_x = tile_coords[0];
-    const int &tile_y = tile_coords[1];
-
-    for (int x = tile_x - 1; x >= 0; x--) {
-        if (!new_board_letters[x][tile_y])
-            break;
-        word += *(new_board_letters[x][tile_y]);
-    }
-    word = std::u32string(word.rbegin(), word.rend()) +
-           *(new_board_letters[tile_x][tile_y]);
-    for (size_t x = tile_x + 1; x < new_board_letters.size(); x++) {
-        if (!new_board_letters[x][tile_y])
-            break;
-        word += *(new_board_letters[x][tile_y]);
-    }
-
-    return word;
-}
-
-std::u32string ScrabbleGame::vertical_check_(
-    std::vector<std::vector<std::optional<char32_t>>> &new_board_letters,
-    std::vector<int> &tile_coords) {
-    std::u32string word;
-    const int &tile_x = tile_coords[0];
-    const int &tile_y = tile_coords[1];
-
-    for (int y = tile_y - 1; y >= 0; y--) {
-        if (!new_board_letters[tile_x][y])
-            break;
-        word += *(new_board_letters[tile_x][y]);
-    }
-    word = std::u32string(word.rbegin(), word.rend()) +
-           *(new_board_letters[tile_x][tile_y]);
-    for (size_t y = tile_y + 1; y < new_board_letters[0].size(); y++) {
-        if (!new_board_letters[tile_x][y])
-            break;
-        word += *(new_board_letters[tile_x][y]);
-    }
-
-    return word;
 }
 
 int ScrabbleGame::check_if_player_joined(const int64_t &user_id) {
@@ -490,8 +404,8 @@ void ScrabbleGame::draw() {
     };
 
     const auto &board = state_.board_letters;
-    for (size_t x = 0; x < board.size(); ++x) {
-        for (size_t y = 0; y < board[0].size(); ++y) {
+    for (int y = 0; y < height(); ++y) {
+        for (int x = 0; x < width(); ++x) {
             if (!board[x][y]) {
                 std::cout << "* ";
             } else {

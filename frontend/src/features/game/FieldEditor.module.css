@@ -1,0 +1,80 @@
+.layout {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 24px;
+  margin-block: 20px;
+}
+.controls { font-size: 14px; }
+.controls p { color: var(--muted); line-height: 1.5; }
+.controls p[role=alert] { color: var(--red); }
+.size { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.size label { min-width: 0; font-weight: 700; }
+.size input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 10px;
+  font-size: 16px;
+  border: 1px solid #c5d0e3;
+  border-radius: 9px;
+}
+.size input:invalid { border-color: var(--red); }
+.palette { display: grid; gap: 5px; }
+.palette button, .reset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+  min-height: 42px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+.palette button:hover:enabled { background: #f4f7fc; }
+.palette button[aria-pressed=true] {
+  background: #eff4ff;
+  border-color: var(--blue);
+  color: var(--blue-dark);
+}
+.palette button svg { margin-left: auto; }
+.palette span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid #1725411f;
+  font-size: 12px;
+  font-weight: 800;
+}
+.reset { margin-top: 8px; color: var(--blue); }
+.reset:hover:enabled { color: var(--blue-dark); }
+.reset:disabled { color: var(--muted); }
+.preview {
+  --field-max-height: clamp(410px, 100dvh - 220px, 480px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  min-width: 0;
+  min-height: 90px;
+  text-align: center;
+}
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #ffffffcc;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+@media (max-width: 660px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-block: 14px; }
+  .preview { --field-max-height: min(90vw, 56dvh); }
+  .palette { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .palette button:first-child { grid-column: 1 / -1; }
+  .palette button { font-size: 13px; padding: 5px; gap: 5px; }
+  .reset { margin-top: 0; }
+}

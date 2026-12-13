@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, LayoutGrid, Plus, RefreshCw, UsersRound } from 'lucide-react'
+import { ArrowRight, LayoutGrid, Plus, RefreshCw, SlidersHorizontal, UsersRound } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { errorText, listRooms, updateRoom, type Room, type RoomAction, type Session } from '../shared/api'
 import { Header } from '../shared/Header'
+import { GameSettingsDialog } from '../features/game/GameSettingsDialog'
 import ui from '../shared/ui.module.css'
 import styles from './Lobby.module.css'
 
@@ -12,6 +13,7 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [dialog, setDialog] = useState<'profiles' | 'create' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -41,6 +43,7 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
         navigate('/games/' + id)
         return
       }
+      setDialog(null)
       setNotice('Игра №' + id + (request.action === 'create' ? ' создана. Нажмите «Войти».' : ' завершена.'))
       setRefresh(count => count + 1)
     } catch (reason) {
@@ -57,10 +60,22 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
       <main className={styles.main}>
         <div className={styles.heading}>
           <h1>Игры</h1>
-          <button className={ui.primary} onClick={() => act({ action: 'create' })} disabled={busy || loading}>
-            <Plus size={19} />Создать игру
-          </button>
+          <div className={styles.create}>
+            <button className={ui.secondary} aria-haspopup="dialog" disabled={busy || loading}
+              onClick={() => { setError(''); setDialog('profiles') }}>
+              <SlidersHorizontal size={17} />Настройки игры по умолчанию
+            </button>
+            <button className={ui.primary} aria-haspopup="dialog" disabled={busy || loading}
+              onClick={() => { setError(''); setDialog('create') }}>
+              <Plus size={19} />Создать игру
+            </button>
+          </div>
         </div>
+        {dialog && (
+          <GameSettingsDialog mode={dialog} token={session.token} busy={busy} error={error}
+            onCreate={settings => act({ action: 'create', ...settings })}
+            onCancel={() => { setError(''); setDialog(null) }} />
+        )}
         <section className={ui.panel} aria-busy={loading}>
           <div className={styles.row}>
             <h2>Доступные игры</h2>
@@ -71,7 +86,7 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
               <RefreshCw size={16} />Обновить
             </button>
           </div>
-          {error && <p className={ui.error} role="alert">{error}</p>}
+          {error && !dialog && <p className={ui.error} role="alert">{error}</p>}
           {notice && <p className={ui.notice} role="status">{notice}</p>}
           {!rooms.length && !error && (
             <div className={styles.empty}>
@@ -85,6 +100,9 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
                 <h3>Игра №{room.game_id}</h3>
                 <span>Хост: {room.host_user_name}</span>
                 <span><UsersRound size={15} />Игроков: {room.num_of_users}</span>
+                {room.width && room.height && (
+                  <span><LayoutGrid size={15} />Поле {room.width} × {room.height}</span>
+                )}
               </div>
               <div className={styles.actions}>
                 <button className={ui.danger} disabled={busy || loading}

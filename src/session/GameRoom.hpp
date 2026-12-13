@@ -44,6 +44,10 @@ class GameRoom {
 
     u_int64_t game_id() const;
 
+    // Field dimensions are fixed for the lifetime of a room.
+    int width() const { return game_.width(); }
+    int height() const { return game_.height(); }
+
     /*
      * Checks for user existence in vector players_
      * @returns {index} in players_ or {-1} if player is not in game

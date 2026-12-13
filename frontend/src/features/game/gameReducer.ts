@@ -1,10 +1,12 @@
 import { messageFor } from '../../shared/api'
+import type { Field } from '../../shared/field'
 import { myTurn, type GameAction, type ServerFrame, type Snapshot, type TurnAction } from './protocol'
 
 export type Placement = { x: number; y: number; letter: string; handIndex: number }
 
 export type GameState = {
   status: 'connecting' | 'lobby' | 'playing' | 'closed'
+  lobbyField: Field | null
   snapshot: Snapshot | null
   draft: Placement[]
   selected: number | null
@@ -17,7 +19,7 @@ export type GameState = {
 
 const emptyDraft = { draft: [], selected: null, score: null }
 export const initialState: GameState = {
-  ...emptyDraft, status: 'connecting', snapshot: null, swap: null,
+  ...emptyDraft, status: 'connecting', lobbyField: null, snapshot: null, swap: null,
   submitting: null, history: [], error: '',
 }
 
@@ -56,12 +58,13 @@ function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }
       score: state.draft.length ? -1 : null,
     }
   }
-  if (!frame.ongoing) return { ...initialState, status: 'lobby', error: state.error }
+  if (!frame.ongoing) return { ...initialState, status: 'lobby', lobbyField: frame.public ?? null, error: state.error }
 
   const turnChanged = state.snapshot?.public.current_player !== frame.public.current_player
   const keepDraft = !turnChanged && myTurn(frame) && state.draft.length > 0
   return {
     ...state,
+    lobbyField: null,
     snapshot: frame,
     status: 'playing',
     history: historyAfter(state, frame),
@@ -99,7 +102,7 @@ export function gameReducer(state: GameState, event: GameEvent): GameState {
 export function editCell(state: GameState, x: number, y: number): Placement[] | null {
   const { draft, selected, snapshot } = state
   if (!snapshot || !myTurn(snapshot) || state.status !== 'playing' || state.swap || state.submitting) return null
-  if (snapshot.public.letters[x][y] !== ' ') return null
+  if (snapshot.public.letters[x]?.[y] !== ' ') return null
   if (draft.some(tile => tile.x === x && tile.y === y)) {
     return draft.filter(tile => tile.x !== x || tile.y !== y)
   }

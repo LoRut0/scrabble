@@ -26,6 +26,8 @@
 | WebSocket, авторизация соединения, чтение и отправка кадров | [websocket.cpp](/Users/lorut0/git/scrabble/src/api/websocket.cpp), [useGameSocket](/Users/lorut0/git/scrabble/frontend/src/features/game/useGameSocket.ts), [протокол](/Users/lorut0/git/scrabble/frontend/src/features/game/protocol.ts) |
 | Комнаты, состав игроков, очереди сообщений | [GameStorage.cpp](/Users/lorut0/git/scrabble/src/session/GameStorage.cpp), [GameRoom.cpp](/Users/lorut0/git/scrabble/src/session/GameRoom.cpp), [PlayerSession.cpp](/Users/lorut0/git/scrabble/src/session/PlayerSession.cpp) |
 | Правила, поле, фишки и очки | [ScrabbleGame.hpp](/Users/lorut0/git/scrabble/src/game/ScrabbleGame.hpp), [ScrabbleGame.cpp](/Users/lorut0/git/scrabble/src/game/ScrabbleGame.cpp) |
+| Настройка поля и бонусов | [стандартная раскладка](/Users/lorut0/git/scrabble/src/game/Field.cpp), [редактор](/Users/lorut0/git/scrabble/frontend/src/features/game/FieldEditor.tsx), [общая сетка](/Users/lorut0/git/scrabble/frontend/src/shared/FieldGrid.tsx) |
+| Профили настроек игры | [GameProfiles](/Users/lorut0/git/scrabble/src/api/game_profiles.cpp), [проверка поля](/Users/lorut0/git/scrabble/src/api/field_json.cpp), [выбор и редактирование](/Users/lorut0/git/scrabble/frontend/src/features/game/GameSettingsDialog.tsx) |
 | Словарь OpenCorpora | [импорт и проверка](/Users/lorut0/git/scrabble/dictionary/README.md), [импортёр](/Users/lorut0/git/scrabble/dictionary/import_opencorpora.py), [схема](/Users/lorut0/git/scrabble/sqlite/dictionary.sql), [C++ API](/Users/lorut0/git/scrabble/src/dictionary/Dictionary.hpp) |
 | Страницы и оформление | [React Router](/Users/lorut0/git/scrabble/frontend/src/app/App.tsx), [страницы и CSS Modules](/Users/lorut0/git/scrabble/frontend/src/pages), [игровая комната](/Users/lorut0/git/scrabble/frontend/src/pages/GameRoomPage.tsx), [состояние хода](/Users/lorut0/git/scrabble/frontend/src/features/game/gameReducer.ts) |
 | Сборка, сеть и данные | [compose.yaml](/Users/lorut0/git/scrabble/compose.yaml), [Dockerfile](/Users/lorut0/git/scrabble/docker/Dockerfile), [nginx.conf](/Users/lorut0/git/scrabble/docker/nginx.conf), [инициализация SQLite](/Users/lorut0/git/scrabble/docker/sql_create_table.sh) |
@@ -47,18 +49,19 @@ docker compose logs --tail 80 backend frontend
 - Открой [главную страницу](http://localhost:8080) и [проверь готовность сервера](http://localhost:8080/ping). Оба запроса должны вернуть HTTP 200. Внешний порт задаёт `SCRABBLE_PORT`.
 - Nginx раздаёт собранный SPA, для маршрутов React Router возвращает точку входа и проксирует API и WebSocket на `backend:8080`. После правок клиента при работающем сервере выполни `docker compose up -d --no-deps --build --wait frontend`. После правок Nginx выполни `docker compose restart frontend`.
 - Для разработки с Vite нужны Node.js 24 и npm. Выполни `npm --prefix frontend ci` и `npm --prefix frontend run dev`. По умолчанию [Vite](/Users/lorut0/git/scrabble/frontend/vite.config.ts) проксирует запросы на `http://127.0.0.1:8080`. Другой адрес задаётся в `SCRABBLE_API`.
-- Код C++, конфигурация userver и схема SQLite входят в образ. Для их обновления используй команду сборки выше. Инициализация применяет схему только к новой или пустой базе. Изменения существующей схемы требуют миграции.
+- Код C++, конфигурация userver и схема SQLite входят в образ. Для их обновления используй команду сборки выше. При каждом старте [инициализация](/Users/lorut0/git/scrabble/docker/sql_create_table.sh) добавляет недостающие таблицы и индексы через `IF NOT EXISTS`. Для изменения колонок существующих таблиц нужна отдельная миграция.
 - `docker compose down` останавливает проект с сохранением тома SQLite. Флаг `--volumes` удаляет данные. Перезапуск сервера завершает активные партии, так как поле и очереди хранятся в памяти.
 
 ## Как связаны клиент и сервер
 
 1. `POST /reg` принимает `email`, `nick`, `passwd` и при успехе возвращает пустое тело. Затем `POST /login` принимает `login` (ник или email) и `passwd`, возвращает токен текстом. Клиент хранит `auth_token` и `user_nick` в `localStorage`.
-2. `POST /game` принимает JSON с `token` и `action`. Для `list` и `create` этого достаточно. Для `join`, `start`, `end` нужен числовой `game_id`. Список комнат приходит в `game_info_list`.
+2. `POST /game` принимает JSON с `token` и `action`. Для `list`, `create` и `create-helper-field` этого достаточно. Шаблон поля возвращает `width`, `height` и `prices`, все три поля опциональны при создании комнаты. По умолчанию поле 15×15, каждая сторона от 1 до 64. Для `join`, `start`, `end` нужен числовой `game_id`. Список комнат с размерами полей приходит в `game_info_list`.
+   Действия `list-profiles`, `save-profile`, `favorite-profile`, `delete-profile` работают с профилями текущего пользователя. В SQLite хранятся до 10 личных профилей. Неизменяемый Default имеет ID 0. При создании клиент передаёт либо `profile_id`, либо разовые настройки поля. Избранный профиль выбирается в интерфейсе.
 3. После входа в комнату клиент открывает `/ws`. Первый текстовый кадр — `{"token":"…","game_id":42}`, следующий — `{"action":"state"}`. Игровые действия — `place` с `coordinates` и `letters`, `submit`, `pass`, `change` с `tiles`. Завершение комнаты реализовано через HTTP. Обработчик WS `end` пока пуст.
-4. До старта приходит `{"ongoing":false}`. Во время партии `GameRoom` формирует общее состояние `public` и отдельное `private` для каждого игрока. Индексы поля идут в порядке `[x][y]`. Право хода определяется наличием `private.pending_score`, включая нулевое значение. Сохраняй приватность `private.hand`.
+4. До старта приходит `ongoing: false` и описание поля в `public` с `width`, `height`, `prices`. Во время партии добавляются `public.letters`, данные об игроках и отдельное `private` для каждого игрока. Обе матрицы индексируются как `[x][y]`. Право хода определяется наличием `private.pending_score`, включая нулевое значение. Сохраняй приватность `private.hand`.
 
 При изменении протокола проверяй и сервер, и клиент. Не держи блокировку
-комнаты во время [ожидания сообщения](/Users/lorut0/git/scrabble/src/session/GameRoom.cpp:36). Иначе подключение второго игрока и старт могут зависнуть.
+комнаты во время [ожидания сообщения](/Users/lorut0/git/scrabble/src/session/GameRoom.cpp:38). Иначе подключение второго игрока и старт могут зависнуть.
 
 ## Проверки и ограничения
 

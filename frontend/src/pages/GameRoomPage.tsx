@@ -2,7 +2,7 @@ import { useReducer, useState } from 'react'
 import { Link } from 'react-router'
 import { Header } from '../shared/Header'
 import { errorText, updateRoom, type Session } from '../shared/api'
-import { Board, Hand } from '../features/game/Board'
+import { Board, BonusLegend, Hand } from '../features/game/Board'
 import { Controls, HistoryPanel, Players } from '../features/game/GamePanels'
 import { myTurn, type TurnAction } from '../features/game/protocol'
 import { editCell, gameReducer, initialState, placement, type Placement } from '../features/game/gameReducer'
@@ -63,8 +63,8 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
           <HistoryPanel events={state.history} />
           <section aria-label="Поле" className={styles.play}>
             <div className={styles.boardArea}>
-              <Board letters={snapshot?.public.letters} draft={draft} enabled={editable && mine && !swap}
-                onCell={clickCell} />
+              <Board prices={snapshot?.public.prices ?? state.lobbyField?.prices} letters={snapshot?.public.letters}
+                draft={draft} enabled={editable && mine && !swap} onCell={clickCell} />
               {!playing && (
                 <div className={styles.overlay}>
                   <div className={styles.dialog}>
@@ -99,6 +99,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                     : swap ? <p>Выберите фишки для обмена.</p>
                     : mine && <p>Выберите фишку и клетку. Повторный клик вернёт фишку.</p>}
                 </div>
+                <BonusLegend />
               </>
             )}
           </section>

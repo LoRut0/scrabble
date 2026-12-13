@@ -1,0 +1,61 @@
+import { useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { bonuses } from './field'
+import styles from './field.module.css'
+
+type FieldGridProps = {
+  label: string
+  prices: number[][]
+  enabled: boolean
+  onCell: (x: number, y: number) => void
+  tileAt?: (x: number, y: number) => { letter: string; pending?: boolean } | undefined
+}
+
+export function FieldGrid({ label, prices, enabled, onCell, tileAt }: FieldGridProps) {
+  const width = prices.length
+  const height = prices[0].length
+  const [focus, setFocus] = useState<number | null>(null)
+  const center = Math.floor(height / 2) * width + Math.floor(width / 2)
+  const active = focus !== null && focus < width * height ? focus : center
+
+  function moveFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next = index
+    switch (event.key) {
+      case 'ArrowLeft': if (index % width > 0) next--; break
+      case 'ArrowRight': if (index % width < width - 1) next++; break
+      case 'ArrowUp': if (index >= width) next -= width; break
+      case 'ArrowDown': if (index + width < width * height) next += width; break
+      default: return
+    }
+    event.preventDefault()
+    const cell = event.currentTarget.parentElement?.children[next]
+    if (cell instanceof HTMLButtonElement) cell.focus()
+  }
+
+  return (
+    <div className={styles.viewport}>
+      <div role="group" aria-label={label} className={styles.grid}
+        style={{ '--columns': width, '--rows': height } as CSSProperties}>
+        {Array.from({ length: width * height }, (_, i) => {
+          const x = i % width
+          const y = Math.floor(i / width)
+          const code = prices[x][y]
+          const bonus = bonuses[code]
+          const tile = tileAt?.(x, y)
+          const state = tile ? (tile.pending ? 'pending' : 'placed') : 'empty'
+          const disabled = !enabled || state === 'placed'
+          const title = tile ? tile.letter + (tile.pending ? ', вернуть в руку' : '') : bonus.label
+          return (
+            <button key={i} type="button" className={styles.cell + (tile ? '' : ' ' + styles.bonus)}
+              data-x={x} data-y={y} data-state={state} data-bonus={code}
+              tabIndex={i === active && enabled ? 0 : -1} aria-disabled={disabled}
+              aria-label={'Столбец ' + (x + 1) + ', ряд ' + (y + 1) + ', ' + title}
+              title={title} onFocus={() => setFocus(i)} onKeyDown={event => moveFocus(event, i)}
+              onClick={() => !disabled && onCell(x, y)}>
+              {tile?.letter ?? bonus.short}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

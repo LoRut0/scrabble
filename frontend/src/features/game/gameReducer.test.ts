@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_SIZE, MAX_SIZE, fieldSchema } from '../../shared/field'
 import { canSubmit, editCell, gameReducer, initialState, placement, type GameState } from './gameReducer'
-import { BOARD_SIZE, myTurn, parseFrame, type Snapshot } from './protocol'
+import { myTurn, parseFrame, type Snapshot } from './protocol'
 
-function snapshot(score?: number): Snapshot {
+function snapshot(score?: number, width = DEFAULT_SIZE, height = DEFAULT_SIZE): Snapshot {
   return {
     ongoing: true,
     public: {
       current_player: score === undefined ? 1 : 0,
       players: [{ id: 5, score: 0 }, { id: 6, score: 0 }],
       bag_size: 117,
-      letters: Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(' ')),
-      prices: [],
+      width,
+      height,
+      letters: Array.from({ length: width }, () => Array<string>(height).fill(' ')),
+      prices: Array.from({ length: width }, () => Array<number>(height).fill(0)),
     },
     private: { hand: ['А', 'А', 'Т'], ...(score === undefined ? {} : { pending_score: score }) },
   }
@@ -36,6 +39,26 @@ describe('game protocol', () => {
     expect(myTurn(snapshot(0))).toBe(true)
   })
 
+  it('uses the same column-major bonus layout for the template, lobby and active game', () => {
+    const frame = snapshot(0, 3, 5)
+    frame.public.prices[2][4] = 4
+    const field = fieldSchema.parse(frame.public)
+    const lobby = parseFrame(JSON.stringify({ ongoing: false, public: field }))
+    const state = gameReducer(initialState, { type: 'receive', frame: lobby, settled: true })
+    expect(state.lobbyField).toEqual({ width: 3, height: 5, prices: frame.public.prices })
+    expect(parseFrame(JSON.stringify(frame))).toEqual(frame)
+    expect(receive(state, frame).lobbyField).toBeNull()
+  })
+
+  it('rejects ragged, transposed or out-of-range bonus layouts', () => {
+    const frame = snapshot(0, 2, 3)
+    for (const prices of [[], [[0, 0, 0], [1]], [[0, 1], [1, 0], [0, 1]], [[0, 0, 0], [5, 0, 0]]]) {
+      frame.public.prices = prices
+      expect(() => parseFrame(JSON.stringify(frame))).toThrow()
+    }
+    expect(() => parseFrame(JSON.stringify(snapshot(0, MAX_SIZE + 1, 1)))).toThrow()
+  })
+
   it('rejects a snapshot without a full board', () => {
     const frame = snapshot(0)
     frame.public.letters[2].pop()
@@ -44,6 +67,14 @@ describe('game protocol', () => {
 })
 
 describe('local draft', () => {
+  it('allows the last cell of a tall board and rejects out-of-bounds coordinates', () => {
+    const state = receive(initialState, snapshot(-1, 2, MAX_SIZE))
+    const selected = { ...state, selected: 0 }
+    expect(editCell(selected, 1, MAX_SIZE - 1)).toEqual([{ handIndex: 0, letter: 'А', x: 1, y: MAX_SIZE - 1 }])
+    expect(editCell(selected, 1, MAX_SIZE)).toBeNull()
+    expect(editCell(selected, 2, 0)).toBeNull()
+  })
+
   it('keeps duplicates distinct, uses [x][y] and sends the full draft', () => {
     const frame = snapshot(-1)
     frame.public.letters[3][6] = 'Р'

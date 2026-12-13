@@ -55,7 +55,7 @@ export function App() {
     <Routes>
       {session ? (
         <>
-          <Route path="/games" element={<GamesPage session={session} onLogout={logout} />} />
+          <Route path="/games" element={<GamesPage key={session.token} session={session} onLogout={logout} />} />
           <Route path="/games/:id" element={<RoomRoute session={session} />} />
           <Route path="/profile" element={<ProfilePage nick={session.nick} onLogout={logout} />} />
           <Route path="/profile.html" element={<Navigate to="/profile" replace />} />

@@ -19,8 +19,11 @@ add_subdirectory(dictionary)
 
 add_executable(${PROJECT_NAME}
     main.cpp
+    game/Field.cpp
     game/ScrabbleGame.cpp
     api/Cors.cpp
+    api/field_json.cpp
+    api/game_profiles.cpp
     api/http.cpp
     api/sqlite.cpp
     api/websocket.cpp

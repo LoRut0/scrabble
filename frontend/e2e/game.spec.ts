@@ -7,25 +7,72 @@ const room = (page: Page, host: string) => page.getByRole('article').filter({ ha
 const hand = (page: Page) => page.getByRole('group', { name: 'Ваши фишки' }).getByRole('button')
 const cell = (page: Page, x: number, y: number) => page.locator(`[data-x="${x}"][data-y="${y}"]`)
 const score = (page: Page) => page.getByText('Очки за текущий ход').locator('strong')
+const profile = (page: Page) => page.getByRole('combobox', { name: 'Профиль игры' })
+
+async function createDefault(page: Page) {
+  await button(page, 'Создать игру').click()
+  await expect(profile(page)).toHaveValue('0')
+  await button(page, 'Создать с этим полем').click()
+}
+
+async function gameRequests(page: Page) {
+  const token = await page.evaluate(() => localStorage.getItem('auth_token'))
+  return (action: string, settings: object = {}) =>
+    page.request.post('/game', { data: { token, action, ...settings } })
+}
+
+// Common two-letter words in the pinned OpenCorpora snapshot.
+const words = new Set((
+  'АД АЖ АЗ АЙ АМ АН АР АС АУ АХ БА БЫ ВО ВЫ ГА ГО ДА ДЕ ДО ЕЙ ЕЛ ЕМ ЕЮ ЕЕ ЕЖ ЖЕ ЗА ' +
+  'ИВ ИЗ ИЛ ИМ ИХ КА КО КУ ЛА ЛИ ЛЯ МИ МЫ НА НЕ НИ НО НУ ОБ ОЙ ОМ ОН ОП ОР ОС ОТ ОХ ' +
+  'ПА ПИ ПО РЕ СИ СО СУ ТА ТЕ ТО ТУ ТЫ УЖ УЗ УЙ УМ УС УФ УХ ХА ХИ ША ЩИ ЭЙ ЮГ ЯД ЯК ЯМ'
+).split(' '))
+
+async function rack(page: Page) {
+  return (await hand(page).allTextContents()).map((letter, index) => ({ letter, index }))
+}
+
+type Tile = Awaited<ReturnType<typeof rack>>[number]
+
+function pairs(tiles: Tile[]) {
+  return tiles.flatMap(first => tiles
+    .filter(second => first.index !== second.index && words.has(first.letter + second.letter))
+    .map(second => [first, second] as const))
+}
+
+async function exchangeRack(player: Page, other: Page) {
+  await button(player, 'Поменять фишки').click()
+  for (const tile of await hand(player).all()) await tile.click()
+  await button(player, 'Подтвердить обмен (7)').click()
+  await expect(button(other, 'Пас')).toBeEnabled()
+}
 
 async function openingTiles(host: Page, guest: Page) {
-  // Use real tiles from the random rack. No pair of the consonants below
-  // forms a playable two-letter word in the default OpenCorpora snapshot.
-  const words = new Set('АД АЙ АХ БЫ ВО ВЫ ДА ДО ЕЙ ЕЛ ЖЕ ЗА ИЗ ИЛ ИМ ИХ КО ЛИ МЫ НА НЕ НИ НО НУ ОБ ОЙ ОН ОТ ОХ ПО СО ТЫ ТО УЖ УМ УС ЯД ЯК'.split(' '))
   for (let attempt = 0; attempt < 10; attempt++) {
-    const tiles = (await hand(host).allTextContents()).map((letter, index) => ({ letter, index }))
+    const tiles = await rack(host)
+    // No two of these consonants form a valid word in this dictionary.
     const invalid = tiles.filter(tile => 'БВДЖЗЛНПРСТФЦЧШЩ'.includes(tile.letter))
-    for (const first of tiles) {
-      const second = tiles.find(tile => tile.index !== first.index && words.has(first.letter + tile.letter))
-      if (second && invalid.length >= 2) return { valid: [first, second], invalid }
-    }
-    await button(host, 'Поменять фишки').click()
-    for (const tile of tiles) await hand(host).nth(tile.index).click()
-    await button(host, 'Подтвердить обмен (7)').click()
+    const [valid] = pairs(tiles)
+    if (valid && invalid.length >= 2) return { valid, invalid }
+    await exchangeRack(host, guest)
     await button(guest, 'Пас').click()
     await expect(button(host, 'Пас')).toBeEnabled()
   }
   throw new Error('Не удалось подобрать допустимую и недопустимую пару фишек')
+}
+
+async function crossingTiles(host: Page, guest: Page) {
+  // Both rows and both columns must be words, e.g. ОН over ТО gives ОТ and НО.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bottom = pairs(await rack(guest))
+    for (const top of pairs(await rack(host))) {
+      const match = bottom.find(pair => pair.every((tile, i) => words.has(top[i].letter + tile.letter)))
+      if (match) return { top, bottom: match }
+    }
+    await exchangeRack(host, guest)
+    await exchangeRack(guest, host)
+  }
+  throw new Error('Не удалось подобрать две пары с допустимыми пересечениями')
 }
 
 async function capture(page: Page, name: string) {
@@ -84,7 +131,7 @@ test('регистрация, вход по нику и по почте, про�
 
 test('выход и смена аккаунта в другой вкладке сбрасывают комнату', async ({ page, context }) => {
   const { nick } = await register(page)
-  await button(page, 'Создать игру').click()
+  await createDefault(page)
   await room(page, nick).getByText('Войти').click()
   await expect(button(page, 'Начать игру')).toBeVisible()
   const other = await context.newPage()
@@ -99,7 +146,15 @@ test('выход и смена аккаунта в другой вкладке �
 
 test('создание и завершение комнаты с подтверждением', async ({ page }) => {
   const { nick } = await register(page)
+  await button(page, 'Настройки игры по умолчанию').click()
+  await expect(page.getByRole('group', { name: 'Поле профиля' })).toBeVisible()
+  await expect(cell(page, 7, 7)).toHaveAttribute('data-bonus', '3')
+  await page.keyboard.press('Escape')
   await button(page, 'Создать игру').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await button(page, 'Отмена').click()
+  await expect(room(page, nick)).toHaveCount(0)
+  await createDefault(page)
   const item = room(page, nick)
   await expect(item).toContainText('Игроков: 1')
   page.once('dialog', dialog => dialog.dismiss())
@@ -110,9 +165,256 @@ test('создание и завершение комнаты с подтвер�
   await expect(item).toHaveCount(0)
 })
 
+test('шаблон и ошибки настройки поля не заменяют комнату', async ({ page }) => {
+  const { nick } = await register(page)
+  const game = await gameRequests(page)
+  const create = await game('create')
+  expect(create.status()).toBe(200)
+  const id = Number(await create.text())
+
+  const template = await (await game('create-helper-field')).json()
+  expect(template).toMatchObject({ width: 15, height: 15 })
+  const codes = template.prices.flat() as number[]
+  expect([0, 1, 2, 3, 4].map(code => codes.filter(c => c === code).length)).toEqual([164, 24, 12, 17, 8])
+  expect(template.prices[7][7]).toBe(3)
+  const wide = await (await game('create-helper-field', { width: 16, height: 4 })).json()
+  expect(wide.prices).toEqual([...template.prices.map((c: number[]) => c.slice(0, 4)), [0, 0, 0, 0]])
+  expect((await game('create-helper-field', { height: 65 })).status()).toBe(400)
+  for (const invalid of [
+    { width: 0 }, { width: '2' }, { height: -1 }, { height: 2.5 }, { width: null },
+    { prices: [] }, { prices: [[]] }, { prices: [[1], [1, 2]] }, { prices: [[5]] },
+    { prices: [[false]] }, { prices: [[-1]] }, { width: 2, prices: [[0]] },
+    { height: 2, prices: [[0]] }, { prices: [Array(65).fill(0)] },
+  ]) {
+    expect((await game('create', invalid)).status()).toBe(400)
+  }
+  await button(page, 'Обновить').click()
+  await expect(room(page, nick)).toContainText('Игра №' + id)
+  await expect(room(page, nick)).toContainText('Поле 15 × 15')
+  const tall = await game('create', { height: 18 })
+  expect(tall.status()).toBe(200)
+  await button(page, 'Обновить').click()
+  await expect(room(page, nick)).toContainText('Поле 15 × 18')
+  const custom = await game('create', { prices: [[0, 1, 2], [3, 4, 0]] })
+  expect(custom.status()).toBe(200)
+  await page.goto('/games/' + await custom.text())
+  await expect(cell(page, 1, 1)).toHaveAttribute('data-bonus', '4')
+  await expect(page.locator('[data-x][data-y]')).toHaveCount(6)
+})
+
+test('выбор избранного профиля и настройка поля для одной партии', async ({ page }) => {
+  const { nick } = await register(page)
+  const settings = button(page, 'Настройки игры по умолчанию')
+  const selected = profile(page).locator('option:checked')
+  const save = button(page, 'Сохранить профиль')
+  const create = button(page, 'Создать с этим полем')
+  await settings.click()
+  await button(page, 'Новый профиль').click()
+  await page.getByLabel('Название профиля').fill('Быстрая партия')
+  await page.getByLabel('Ширина').fill('9')
+  await page.getByLabel('Высота').fill('6')
+  await button(page, 'Буква ×3').click()
+  await cell(page, 7, 3).click()
+  await save.click()
+  await expect(selected).toContainText('Быстрая партия')
+  const id = await profile(page).inputValue()
+  await button(page, 'Сделать избранным').click()
+  await expect(button(page, 'Избранный профиль')).toBeDisabled()
+  await capture(page, 'favorite-profile')
+
+  await page.reload()
+  await button(page, 'Создать игру').click()
+  await expect(profile(page)).toHaveValue(id)
+  await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '2')
+  await profile(page).selectOption('0')
+  await expect(page.getByLabel('Ширина')).toHaveValue('15')
+  await profile(page).selectOption(id)
+  await create.click()
+  await expect(room(page, nick)).toContainText('Поле 9 × 6')
+
+  await page.setViewportSize(phone)
+  await button(page, 'Создать игру').click()
+  await expect(profile(page)).toHaveValue(id)
+  await capture(page, 'create-from-profile-mobile')
+  await page.getByLabel('Ширина').fill('8')
+  await button(page, 'Обычная клетка').click()
+  await cell(page, 7, 3).click()
+  await create.click()
+  await expect(room(page, nick)).toContainText('Поле 8 × 6')
+
+  await settings.click()
+  await expect(profile(page)).toHaveValue(id)
+  await button(page, 'Изменить').click()
+  await expect(page.getByLabel('Ширина')).toHaveValue('9')
+  await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '2')
+  await page.getByLabel('Название профиля').fill('Мини')
+  await page.getByLabel('Высота').fill('5')
+  await save.click()
+  await expect(selected).toContainText('Мини')
+  await expect(profile(page)).toHaveValue(id)
+  await expect(page.locator('[data-x][data-y]')).toHaveCount(9 * 5)
+  page.once('dialog', dialog => dialog.accept())
+  await button(page, 'Удалить').click()
+  await expect(profile(page)).toHaveValue('0')
+  await button(page, 'Закрыть').click()
+  await button(page, 'Создать игру').click()
+  await expect(selected).toContainText('Default')
+  await expect(profile(page).locator('option')).toHaveCount(1)
+  await button(page, 'Отмена').click()
+  await room(page, nick).getByText('Войти').click()
+  await expect(page.locator('[data-x][data-y]')).toHaveCount(8 * 6)
+  await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '0')
+})
+
+test('профили и избранное принадлежат игроку, ошибки сохраняют текущую комнату', async ({ page, browser, baseURL }) => {
+  await register(page)
+  const game = await gameRequests(page)
+  const field = { width: 3, height: 2, prices: [[1, 0], [3, 4], [2, 0]] }
+  const saved = await (await game('save-profile', { ...field, name: '  Мини  ' })).json()
+  const id = saved.saved_profile_id
+  expect(id).toBeGreaterThan(0)
+  expect(saved.profiles).toContainEqual({ ...field, profile_id: id, name: 'Мини' })
+  const own = await (await game('favorite-profile', { profile_id: id })).json()
+  expect(own.favorite_profile_id).toBe(id)
+  const created = await game('create', { profile_id: id })
+  expect(created.status()).toBe(200)
+  const roomId = await created.text()
+
+  const other = await browser.newPage({ baseURL })
+  await register(other)
+  const second = await gameRequests(other)
+  const theirs = await (await second('save-profile', { ...field, name: 'Мини', prices: [[0, 0], [1, 1], [2, 2]] })).json()
+  expect(theirs.profiles).toHaveLength(2)
+  const foreign = { profile_id: theirs.saved_profile_id }
+  expect(foreign.profile_id).toBeGreaterThan(0)
+  for (const action of ['delete-profile', 'favorite-profile', 'create']) {
+    expect((await game(action, foreign)).status()).toBe(400)
+  }
+  for (const invalid of [
+    foreign, { profile_id: 0 }, { name: 'Default' }, { name: ' Мини ' }, { name: ' ' },
+    { name: 'а'.repeat(41) }, { profile_id: id, prices: [[0, 0], [0, 0], [0, 9]] },
+  ]) {
+    expect((await game('save-profile', { ...field, name: 'Другой', ...invalid })).status()).toBe(400)
+  }
+  expect((await game('delete-profile', { profile_id: 0 })).status()).toBe(400)
+  expect((await game('create', { profile_id: id, ...field })).status()).toBe(400)
+  expect(await (await game('list-profiles')).json()).toEqual(own)
+  expect((await (await second('list-profiles')).json()).profiles).toEqual(theirs.profiles)
+  await other.close()
+
+  const renamed = await (await game('save-profile', { profile_id: id, name: 'На двоих' })).json()
+  expect(renamed.favorite_profile_id).toBe(id)
+  expect(renamed.profiles).toContainEqual({ ...field, profile_id: id, name: 'На двоих' })
+  const reset = await (await game('favorite-profile', { profile_id: 0 })).json()
+  expect(reset.favorite_profile_id).toBe(0)
+  expect((await game('delete-profile', { profile_id: id })).status()).toBe(200)
+  await page.goto('/games/' + roomId)
+  await expect(cell(page, 1, 1)).toHaveAttribute('data-bonus', '4')
+  await expect(page.locator('[data-x][data-y]')).toHaveCount(6)
+})
+
+test('лимит в десять профилей действует и при одновременной записи', async ({ page }) => {
+  await register(page)
+  const game = await gameRequests(page)
+  const save = (name: string) => game('save-profile', { name, width: 1, height: 1, prices: [[0]] })
+  for (let i = 1; i <= 9; i++) expect((await save('Поле ' + i)).status()).toBe(200)
+  const attempts = await Promise.all([save('Поле 10'), save('Поле 11')])
+  expect(attempts.map(response => response.status()).sort()).toEqual([200, 400])
+  const { profiles } = await (await game('list-profiles')).json()
+  expect(profiles).toHaveLength(11)
+  expect(profiles).toContainEqual(expect.objectContaining({ profile_id: 0, name: 'Default' }))
+  const first = profiles[1].profile_id
+  const last = profiles[10].profile_id
+  expect((await game('save-profile', { profile_id: first, name: 'Обновлённое поле' })).status()).toBe(200)
+  expect((await game('save-profile', { profile_id: last, name: 'Обновлённое поле' })).status()).toBe(400)
+  expect((await game('favorite-profile', { profile_id: first })).status()).toBe(200)
+  const changed = await (await game('favorite-profile', { profile_id: last })).json()
+  expect(changed.favorite_profile_id).toBe(last)
+  expect((await game('delete-profile', { profile_id: first })).status()).toBe(200)
+  expect((await save('Свободное место')).status()).toBe(200)
+})
+
+test('настройка прямоугольного поля и бонусы у обоих игроков', async ({ page: host, browser, baseURL }) => {
+  const guest = await browser.newPage({ baseURL, viewport: phone })
+  const { nick } = await register(host)
+  await register(guest)
+  await button(host, 'Создать игру').click()
+  const create = button(host, 'Создать с этим полем')
+  await expect(create).toBeEnabled()
+  await expect(cell(host, 0, 0)).toHaveAttribute('data-bonus', '4')
+  await capture(host, 'field-editor')
+  await button(host, 'Обычная клетка').click()
+  await cell(host, 0, 0).click()
+  await expect(cell(host, 0, 0)).toHaveAttribute('data-bonus', '0')
+  await button(host, 'Сбросить бонусы').click()
+  await expect(cell(host, 0, 0)).toHaveAttribute('data-bonus', '4')
+  await host.getByLabel('Ширина').fill('0')
+  await expect(create).toBeDisabled()
+  await host.getByLabel('Ширина').fill('17')
+  await expect(create).toBeEnabled()
+  await button(host, 'Слово ×3').click()
+  await cell(host, 16, 4).click()
+  await host.getByLabel('Высота').fill('6')
+  await expect(host.locator('[data-x][data-y]')).toHaveCount(17 * 6)
+  await expect(cell(host, 16, 4)).toHaveAttribute('data-bonus', '4')
+  await button(host, 'Слово ×2').click()
+  await cell(host, 15, 4).click()
+  await button(host, 'Буква ×2').click()
+  await cell(host, 15, 2).click()
+  await cell(host, 16, 2).click()
+  await button(host, 'Буква ×3').click()
+  await cell(host, 15, 0).click()
+  await cell(host, 16, 0).click()
+  await create.click()
+  await expect(room(host, nick)).toContainText('Поле 17 × 6')
+  await button(guest, 'Обновить').click()
+  for (const page of [host, guest]) {
+    await room(page, nick).getByText('Войти').click()
+    await expect(button(page, 'Начать игру')).toBeVisible()
+    await expect(cell(page, 16, 4)).toHaveAttribute('data-bonus', '4')
+  }
+  await button(host, 'Начать игру').click()
+  for (const page of [host, guest]) {
+    await expect(hand(page)).toHaveCount(7)
+    await expect(page.locator('[data-x][data-y]')).toHaveCount(17 * 6)
+    await expect(cell(page, 15, 4)).toHaveText('С2')
+    await expect(cell(page, 16, 4)).toHaveText('С3')
+  }
+  await capture(guest, 'custom-board-mobile')
+
+  // Compare the same two tiles on plain cells and on different bonuses.
+  const { top, bottom } = await crossingTiles(host, guest)
+  async function placePair(player: Page, y: number) {
+    const [first, second] = player === host ? top : bottom
+    await hand(player).nth(first.index).click()
+    await cell(player, 15, y).click()
+    await hand(player).nth(second.index).click()
+    await cell(player, 16, y).click()
+    await expect(score(player)).toHaveText(/^[1-9]\d*$/)
+    return Number(await score(player).innerText())
+  }
+  const plain = await placePair(host, 1)
+  await button(host, 'Сбросить ход').click()
+  expect(await placePair(host, 2)).toBe(plain * 2)
+  await button(host, 'Сбросить ход').click()
+  expect(await placePair(host, 0)).toBe(plain * 3)
+  await button(host, 'Сбросить ход').click()
+  expect(await placePair(host, 4)).toBe(plain * 6)
+  await button(host, 'Отправить слово').click()
+  for (const page of [host, guest]) {
+    await expect(cell(page, 16, 4)).toHaveAttribute('data-state', 'placed')
+    await expect(page.locator('[aria-current=false] strong')).toHaveText(String(plain * 6))
+  }
+  // The new row and both crossings count. The previous word bonuses have expired.
+  const guestPlain = await placePair(guest, 1)
+  await button(guest, 'Сбросить ход').click()
+  expect(await placePair(guest, 5)).toBe(guestPlain * 2 + plain)
+  await guest.close()
+})
+
 test('прямая ссылка создателя открывает комнату, сужение окна не обрезает поле', async ({ page }) => {
   const { nick } = await register(page)
-  await button(page, 'Создать игру').click()
+  await createDefault(page)
   const title = await room(page, nick).getByRole('heading').innerText()
   const id = title.split('№')[1]
   await page.goto('/game_room.html?game_id=' + id)
@@ -143,7 +445,7 @@ test('партия вдвоём с отдельными сессиями на д
   })
   const { nick } = await register(host)
   await register(guest)
-  await button(host, 'Создать игру').click()
+  await createDefault(host)
   await expect(room(host, nick)).toBeVisible()
   await capture(host, 'games')
   await room(host, nick).getByText('Войти').click()
@@ -162,6 +464,8 @@ test('партия вдвоём с отдельными сессиями на д
   for (const player of players) {
     await expect(hand(player)).toHaveCount(7)
     await expect(player.locator('[data-x][data-y]')).toHaveCount(225)
+    await expect(cell(player, 0, 0)).toHaveAttribute('data-bonus', '4')
+    await expect(cell(player, 7, 7)).toHaveAttribute('data-bonus', '3')
     await expect(player.getByText('Осталось фишек')).toContainText('117')
     await expect(player.getByText('Онлайн', { exact: true })).toBeVisible()
   }
@@ -202,7 +506,7 @@ test('партия вдвоём с отдельными сессиями на д
   await expect(host.getByRole('alert')).toContainText('Словарь не допускает')
   await expect(button(host, 'Отправить слово')).toBeDisabled()
   await expect(host.locator('[data-state=pending]')).toHaveCount(2)
-  await expect(cell(guest, 7, 7)).toHaveText('')
+  await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'empty')
   await expect(button(guest, 'Пас')).toBeDisabled()
   await button(host, 'Сбросить ход').click()
 

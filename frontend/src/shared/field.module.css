@@ -1,0 +1,54 @@
+.viewport {
+  container-type: inline-size;
+  overflow: auto;
+  max-height: var(--field-max-height, min(760px, 100vw));
+  border-radius: 12px;
+}
+.grid {
+  /* Fit the full board where possible. Larger boards scroll within the viewport. */
+  --step: clamp(min(20px, 6.5cqi), 100cqi / max(var(--columns), var(--rows)), 60px);
+  width: calc(var(--columns) * var(--step));
+  height: calc(var(--rows) * var(--step));
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  gap: 1px;
+  padding: 1px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #c6d1de;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cell {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  font-size: calc(var(--step) * .55);
+  font-weight: 800;
+  line-height: 1;
+  transition: background-color .12s;
+}
+.cell[aria-disabled=true] { cursor: default; }
+.cell:focus-visible { outline-offset: -3px; z-index: 1; }
+.cell[data-state=placed] {
+  color: #483423;
+  background: linear-gradient(145deg, #fff4d5, #ffe2a6);
+  box-shadow: inset 0 -2px 0 #d9b874;
+}
+.cell[data-state=pending] {
+  background: #c1f0cf;
+  color: #104b35;
+  box-shadow: inset 0 0 0 2px #38956b;
+}
+.cell[data-state=empty] { font-size: clamp(9px, var(--step) * .37, 18px); }
+.bonus[data-bonus="0"] { background-color: #fffefa; color: var(--ink); }
+.bonus[data-bonus="1"] { background-color: #d3edff; color: #165580; }
+.bonus[data-bonus="2"] { background-color: #2464bb; color: white; }
+.bonus[data-bonus="3"] { background-color: #ffe0db; color: #922b41; }
+.bonus[data-bonus="4"] { background-color: #ba394d; color: white; }
+@media (hover: hover) {
+  .cell[aria-disabled=false]:hover { box-shadow: inset 0 0 0 2px var(--blue-dark); }
+}

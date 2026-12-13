@@ -1,5 +1,7 @@
 #include "GameRoom.hpp"
+#include "api/field_json.hpp"
 #include "utils/utils.hpp"
+#include <utility>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/logging/log.hpp>
 
@@ -23,7 +25,7 @@ GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
 }
 
 GameRoom::GameRoom(const u_int64_t game_id, ScrabbleGame &&game)
-    : game_id_{game_id}, game_(game), ongoing_{false}, open_{true} {}
+    : game_id_{game_id}, game_(std::move(game)), ongoing_{false}, open_{true} {}
 
 void GameRoom::attach_session(const u_int64_t id,
                               std::shared_ptr<PlayerSession> session) {
@@ -104,6 +106,7 @@ std::string GameRoom::json_game_state_for_user(const u_int64_t user_id) {
     formats::json::ValueBuilder json_vb;
     if (!ongoing_) {
         json_vb["ongoing"] = false;
+        json_vb["public"] = services::FieldJson(game_.get_game_state().board_prices);
     } else {
         json_vb["ongoing"] = true;
         LOG_TRACE() << "json_game_state_for_user: before public_state_";
@@ -123,12 +126,12 @@ std::string GameRoom::json_game_state_for_user(const u_int64_t user_id) {
 
 formats::json::Value GameRoom::public_state_() {
     LOG_TRACE() << "public_state_: before get_game_state";
-    GameState state = game_.get_game_state();
+    const auto &state = game_.get_game_state();
     LOG_TRACE() << "public_state_: after get_game_state, players="
                 << state.players.size()
                 << " playersState=" << state.playersState.size();
 
-    formats::json::ValueBuilder json_vb;
+    auto json_vb = services::FieldJson(state.board_prices);
 
     json_vb["current_player"] = state.current_player;
     json_vb["bag_size"] = state.bag.size();
@@ -163,14 +166,6 @@ formats::json::Value GameRoom::public_state_() {
     }
     LOG_TRACE() << "public_state_: after letters";
 
-    // prices
-    json_vb["prices"].Resize(state.board_prices.size());
-    for (size_t x = 0; x < state.board_prices.size(); ++x) {
-        json_vb["prices"][x].Resize(state.board_prices[x].size());
-        for (size_t y = 0; y < state.board_prices[x].size(); ++y) {
-            json_vb["prices"][x][y] = state.board_prices[x][y];
-        }
-    }
     LOG_TRACE() << "public_state_: done";
 
     return json_vb.ExtractValue();

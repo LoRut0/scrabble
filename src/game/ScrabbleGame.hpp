@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/Field.hpp"
 #include <userver/engine/condition_variable.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/serialize/to.hpp>
@@ -47,6 +48,8 @@ constexpr std::array<char32_t, 128> defaultTiles{
      U'Ы', U'Ь', U'Ь', U'Э', U'Ю', U'Я', U'Я', U'Я'}};
 
 namespace ScrabbleGame {
+
+using Letters = std::vector<std::vector<std::optional<char32_t>>>;
 
 struct PlayerState {
     std::vector<char32_t> hand;
@@ -108,19 +111,9 @@ struct GameState {
     std::vector<int64_t> players;
 
     std::vector<char32_t> bag;
-    /*
-     * @brief holds two-dimensional vector, which represents letters on board
-     *
-     * @notes board_letters[x][y]
-     */
-    std::vector<std::vector<std::optional<char32_t>>> board_letters;
-    /*
-     * @brief holds two-dimensional vector, which represents price of tiles on
-     * board
-     *
-     * @notes board_prices[x][y]
-     */
-    std::vector<std::vector<int>> board_prices;
+    // Both matrices use [x][y]. A bonus is active while its square is empty.
+    Letters board_letters;
+    Prices board_prices;
 
     /*
      * @brief fills player's hand with tiles
@@ -142,7 +135,8 @@ struct GameState {
      * frequency
      */
     GameState(const int &tiles_max, const int &bag_size, const int &jokers_num,
-              const std::array<char32_t, 128> &default_tiles);
+              const std::array<char32_t, 128> &default_tiles,
+              Prices prices = DefaultPrices());
 
   private:
     Randomizer randomizer;
@@ -164,6 +158,7 @@ class ScrabbleGame {
     /*
      * @brief Creates new game instance with default values
      *
+     * @param prices Validated, nonempty rectangular matrix of bonus codes.
      * @param {tiles_max} max num of tiles in player hand, def=7, recomended >=
      * 7
      * @param {players_num} num of players, def=2, must be >= 2
@@ -173,6 +168,7 @@ class ScrabbleGame {
      * frequency
      */
     ScrabbleGame(std::function<bool(const std::u32string &word)> word_checker,
+                 Prices prices = DefaultPrices(),
                  const int &tiles_max = 7, const int &players_num = 2,
                  const int &bag_size = 131, const int &jokers_num = 3,
                  const std::array<char32_t, 128> &default_tiles = defaultTiles);
@@ -200,10 +196,9 @@ class ScrabbleGame {
      */
     int SubmitWord();
 
-    /*
-     * @brief returns GameState
-     */
-    GameState get_game_state();
+    const GameState &get_game_state() const;
+    int width() const;
+    int height() const;
 
     std::vector<char32_t> get_player_hand(const int64_t id);
 
@@ -289,57 +284,9 @@ class ScrabbleGame {
      */
     std::string TilesCheck_();
 
-    // TODO: receives only horiz or vert placed tiles,
-    // TODO: can return words with one letter
-    /*
-     * @brief gathers all words that were formed by placed tiles
-     *
-     * @retval {vector<u32string>} vector with all words
-     *
-     *
-     * @param {&new_board_letters} board with all new placed tiles
-     * @param {&coordinates} vector with coordinates of all new placed tiles
-     * @param {&horizontal} should be 1 if all tiles in horizontal row, 0 if all
-     * tiles in vertical row
-     */
-    std::vector<std::u32string> GetNewWords_(
-        std::vector<std::vector<std::optional<char32_t>>> &new_board_letters,
-        std::vector<std::vector<int>> &coordinates, const bool &horizontal);
-
-    /*
-     * @brief gathers word that were formed by one tile, which belongs to tiles
-     * forming horizontal line
-     *
-     * @retval {u32string} word formed by this tile
-     *
-     * @param {&new_board_letters} board with all new placed tiles
-     * @param {&tile_coords} coords of tile to check formed words from
-     */
-    std::u32string horizontal_check_(
-        std::vector<std::vector<std::optional<char32_t>>> &new_board_letters,
-        std::vector<int> &tile_coords);
-
-    /*
-     * @brief gathers word that were formed by one tile, which belongs to tiles
-     * forming vertical line
-     *
-     * @retval {u32string} word formed by this tile
-     *
-     * @param {&new_board_letters} board with all new placed tiles
-     * @param {&tile_coords} coords of tile to check formed words from
-     */
-    std::u32string vertical_check_(
-        std::vector<std::vector<std::optional<char32_t>>> &new_board_letters,
-        std::vector<int> &tile_coords);
-
-    /*
-     * @brief calculates value of word
-     *
-     * @param {&word} letter sequence to score, joker = '*'
-     *
-     * @retval {int} value of word
-     */
-    int calculate_score_(const std::u32string &word) const;
+    // Add the word through this tile to the pending score or return an error.
+    std::string ScoreWord_(const Letters &board, const std::vector<int> &tile,
+                           bool horizontal, int &score) const;
 };
 
 } // namespace ScrabbleGame

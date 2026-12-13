@@ -1,4 +1,6 @@
 #include "http_handlers.hpp"
+#include "field_json.hpp"
+#include "game_profiles.hpp"
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -16,6 +18,7 @@
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/json/value_builder.hpp>
+#include <userver/http/content_type.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/handlers/exceptions.hpp>
 #include <userver/server/http/http_status.hpp>
@@ -25,6 +28,7 @@
 #include <userver/storages/sqlite/result_set.hpp>
 #include <userver/storages/sqlite/transaction.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
+#include <utility>
 
 namespace services::general {} // namespace services::general
 
@@ -486,6 +490,16 @@ GameHandler::from_string_GameAction(const std::string &str) const {
         return GameAction::end;
     } else if (str == "create") {
         return GameAction::create;
+    } else if (str == "create-helper-field") {
+        return GameAction::create_helper_field;
+    } else if (str == "list-profiles") {
+        return GameAction::list_profiles;
+    } else if (str == "save-profile") {
+        return GameAction::save_profile;
+    } else if (str == "favorite-profile") {
+        return GameAction::favorite_profile;
+    } else if (str == "delete-profile") {
+        return GameAction::delete_profile;
     } else if (str == "list") {
         return GameAction::list;
     }
@@ -522,7 +536,9 @@ GameHandler::GameHandler(const components::ComponentConfig &config,
                         .Get()) {}
 
 std::string GameHandler::create_game_(server::http::HttpRequest &request,
-                                      const int &user_id) const {
+                                      const int &user_id,
+                                      ScrabbleGame::Prices prices) const {
+    ScrabbleGame::ScrabbleGame game(word_checker_, std::move(prices));
     LOG_DEBUG() << "create_game_: before select";
     // deleting game if already exists
     storages::sqlite::ResultSet select_result =
@@ -548,7 +564,6 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
     LOG_DEBUG() << "create_game_: after insert field extract, new_game_id="
                 << new_game_id;
 
-    ScrabbleGame::ScrabbleGame game(word_checker_);
     auto game_room =
         std::make_shared<ScrabbleGame::GameRoom>(new_game_id, std::move(game));
     LOG_DEBUG() << "create_game_: before attach_session";
@@ -731,29 +746,27 @@ std::vector<GameHandler::GameInfo> GameHandler::list_games_helper_() const {
     storages::sqlite::ResultSet result = sqlite_client_->Execute(
         userver::storages::sqlite::OperationType::kReadOnly,
         sqlReturnGamesInfo.data());
-    std::vector<GameInfo> list_game_info =
-        std::move(result).AsVector<GameInfo>();
-    // SQLite survives a container restart, but active rooms live in memory.
-    std::erase_if(list_game_info, [this](const GameInfo &info) {
-        auto room = game_storage_client_->get_game_room(info.game_id);
-        return !room || !room->session_open();
-    });
-    return list_game_info;
+    return std::move(result).AsVector<GameInfo>();
 }
 
 std::string GameHandler::list_games_(server::http::HttpRequest &request) const {
     // TODO: move this function from sql to game_storage_client_
     std::vector<GameInfo> list_games_info = list_games_helper_();
     formats::json::ValueBuilder json_vb;
-    json_vb["game_info_list"].Resize(list_games_info.size());
+    json_vb["game_info_list"].Resize(0);
 
-    for (size_t i = 0; i < list_games_info.size(); ++i) {
-        const GameInfo &game_info = list_games_info[i];
+    for (const auto &game_info : list_games_info) {
+        // SQLite survives a container restart, but active rooms live in memory.
+        auto room = game_storage_client_->get_game_room(game_info.game_id);
+        if (!room || !room->session_open())
+            continue;
         formats::json::ValueBuilder vb_game_info;
         vb_game_info["game_id"] = game_info.game_id;
         vb_game_info["host_user_name"] = game_info.host_user_name;
         vb_game_info["num_of_users"] = game_info.num_of_users;
-        json_vb["game_info_list"][i] = std::move(vb_game_info);
+        vb_game_info["width"] = room->width();
+        vb_game_info["height"] = room->height();
+        json_vb["game_info_list"].PushBack(std::move(vb_game_info));
     }
 
     request.SetResponseStatus(server::http::HttpStatus::OK);
@@ -777,23 +790,36 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     LOG_DEBUG() << "action = " << action;
     LOG_DEBUG() << "user_id = " << user_id;
 
-    const GameAction enumAction = from_string_GameAction(action);
-    switch (enumAction) {
+    const GameProfiles profiles{sqlite_client_, user_id};
+    const auto respond = [&request](const formats::json::Value &value) {
+        request.GetHttpResponse().SetContentType(
+            userver::http::content_type::kApplicationJson);
+        return formats::json::ToStableString(value);
+    };
+    switch (from_string_GameAction(action)) {
     case GameAction::create:
-        return create_game_(request, user_id);
-        break;
+        // Resolve and validate the field before replacing the host's room.
+        return create_game_(request, user_id, profiles.ForGame(json));
+    case GameAction::create_helper_field:
+        return respond(FieldJson(ReadDefaultField(json)).ExtractValue());
+    case GameAction::list_profiles:
+        return respond(profiles.List());
+    case GameAction::save_profile:
+        return respond(profiles.List(profiles.Save(json)));
+    case GameAction::favorite_profile:
+        profiles.SetFavorite(json);
+        return respond(profiles.List());
+    case GameAction::delete_profile:
+        profiles.Delete(json);
+        return respond(profiles.List());
     case GameAction::join:
         return join_game_(request, user_id);
-        break;
     case GameAction::start:
         return start_game_(request, user_id);
-        break;
     case GameAction::end:
         return end_game_(request, user_id);
-        break;
     case GameAction::list:
         return list_games_(request);
-        break;
     }
     throw server::handlers::ClientError(
         server::handlers::ExternalBody{"InvalidAction"});
