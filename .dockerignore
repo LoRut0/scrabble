@@ -4,6 +4,7 @@ src/test/
 src/.build/
 !static_config.yaml
 !sqlite/users_1.sql
+!sqlite/migrate_game_endings.sql
 !sqlite/dictionary.sql
 !dictionary/import_opencorpora.py
 !dictionary/data/dict.opcorpora.xml.bz2

@@ -28,6 +28,7 @@ add_executable(${PROJECT_NAME}
     api/field_json.cpp
     api/game_profiles.cpp
     api/http.cpp
+    api/profile.cpp
     api/sqlite.cpp
     api/websocket.cpp
     session/GameRoom.cpp

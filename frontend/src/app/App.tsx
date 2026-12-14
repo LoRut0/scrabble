@@ -8,7 +8,9 @@ import { gameId, type Session } from '../shared/api'
 
 function readSession(): Session | null {
   const token = localStorage.getItem('auth_token')
-  return token ? { token, nick: localStorage.getItem('user_nick') || 'Игрок' } : null
+  const nick = localStorage.getItem('user_nick')
+  // Older clients saved the login field, which could contain the email address.
+  return token ? { token, nick: nick && !nick.includes('@') ? nick : 'Игрок' } : null
 }
 
 function RoomRoute({ session }: { session: Session }) {
@@ -57,7 +59,9 @@ export function App() {
         <>
           <Route path="/games" element={<GamesPage key={session.token} session={session} onLogout={logout} />} />
           <Route path="/games/:id" element={<RoomRoute session={session} />} />
-          <Route path="/profile" element={<ProfilePage nick={session.nick} onLogout={logout} />} />
+          <Route path="/profile" element={
+            <ProfilePage key={session.token} session={session} onSession={login} onLogout={logout} />
+          } />
           <Route path="/profile.html" element={<Navigate to="/profile" replace />} />
           <Route path="/game_room.html" element={<LegacyRoom />} />
           <Route path="/game_room_old.html" element={<LegacyRoom />} />

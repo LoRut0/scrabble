@@ -18,7 +18,8 @@ class PlayerSession {
     void send_raw_message(std::string msg);
     // Returns an empty string on timeout, cancellation or close.
     std::string pop_wait_for(std::chrono::milliseconds timeout);
-    void Close();
+    // A final result replaces stale snapshots and is delivered before closing.
+    void Close(std::string final_message = {});
     bool closed();
 
   private:

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
-import { gameProfiles, getFieldTemplate, listRooms } from './api'
+import { gameProfiles, getFieldTemplate, getPlayerProfile, listRooms, signIn } from './api'
 import { changedRules } from './field'
 
 const field = { width: 2, height: 1, prices: [[0], [4]] }
@@ -13,6 +13,53 @@ function respond(data: unknown) {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('player profile', () => {
+  const date = '2026-12-01T10:00:00Z'
+  const data = {
+    user: { id: 3, nick: 'Alice', created_at: date },
+    statistics: { games_played: 1, wins: 0, draws: 1, losses: 0, win_rate: 0,
+      average_score: 9, total_points: 9, best_score: 9 },
+    recent_games: [{ game_id: 7, finished_at: date, place: 1, outcome: 'draw',
+      score: 9, opponents: [{ nick: 'Bob', score: 9 }] }],
+    has_more: false,
+  }
+
+  it('uses the account nickname after email login', async () => {
+    vi.stubGlobal('fetch', async () => new Response('token', { headers: { 'X-User-Nick': 'Alice' } }))
+    expect(await signIn('alice@example.com', 'password')).toEqual({ token: 'token', nick: 'Alice' })
+  })
+
+  it('requests older games for the session without sending a user id', async () => {
+    const fetch = vi.fn(async () => Response.json(data))
+    vi.stubGlobal('fetch', fetch)
+    expect(await getPlayerProfile('token', 8)).toEqual(data)
+    expect(fetch).toHaveBeenCalledWith('/api/profile', expect.objectContaining({
+      body: JSON.stringify({ token: 'token', before_game_id: 8 }),
+    }))
+  })
+
+  it('shows unranked host closures alongside rated games and records a surrender', async () => {
+    const forced = { ...data.recent_games[0], place: null, reason: 'force_ended', outcome: 'force_ended' }
+    const loss = { ...data.recent_games[0], game_id: 6, place: 2, outcome: 'loss', reason: 'last_player', surrendered: true }
+    const history = {
+      ...data, statistics: { ...data.statistics, losses: 1, draws: 0 }, recent_games: [forced, loss],
+    }
+    respond(history)
+    await expect(getPlayerProfile('token')).resolves.toEqual(history)
+  })
+
+  it.each([
+    { statistics: { ...data.statistics, games_played: 0 } },
+    { recent_games: [{ ...data.recent_games[0], outcome: 'unknown' }] },
+    { recent_games: [{ ...data.recent_games[0], place: null }] },
+    { recent_games: [{ ...data.recent_games[0], reason: 'force_ended', outcome: 'force_ended' }] },
+    { has_more: true, recent_games: [] },
+  ])('rejects invalid results %o', async invalid => {
+    respond({ ...data, ...invalid })
+    await expect(getPlayerProfile('token')).rejects.toThrow(ZodError)
+  })
+})
 
 describe('game settings responses', () => {
   it('accepts a saved profile distinct from the favorite', async () => {

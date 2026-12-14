@@ -22,12 +22,8 @@ class StorageClient final {
 
     void new_room(std::shared_ptr<GameRoom> new_room);
 
-    /*
-     * @brief tries to delete game from storage
-     * @notes checks if user is host
-     * @returns {true} if success
-     */
-    bool delete_room(const u_int64_t &game_id, const int &user_id);
+    // Called only after the room's closing transaction has committed.
+    void remove_room(u_int64_t game_id);
 
     /*
      * @brief returns shared_ptr for GameRoom

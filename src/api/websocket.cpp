@@ -77,7 +77,8 @@ void WebsocketsHandler::Handle(server::websocket::WebSocketConnection &chat,
             if (!reply.empty())
                 chat.SendText(reply);
         }
-        // The host ended the game or this player opened a replacement socket.
+        // A finished room sends its result before closing. A replaced
+        // connection simply closes without a final message.
         chat.Close(CloseStatus::kNormal);
     } catch (const formats::json::Exception &) {
         chat.Close(CloseStatus::kBadMessageData);

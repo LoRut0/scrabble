@@ -323,6 +323,8 @@ std::string
 ScrabbleGame::TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
                             const std::vector<char32_t> &letters,
                             const std::vector<int> &joker_indices) {
+    if (state_.end_reason)
+        return "Game has ended";
     ClearPlacement();
 
     if (coordinates.size() != letters.size())
@@ -364,7 +366,7 @@ ScrabbleGame::TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
 }
 
 int ScrabbleGame::SubmitWord() {
-    if (state_.score == -1)
+    if (state_.end_reason || state_.score == -1)
         return -1;
 
     auto &player = state_.playersState[state_.current_player];
@@ -390,11 +392,15 @@ int ScrabbleGame::SubmitWord() {
 
     player.score += score;
     ++state_.submitted_moves;
-    Pass();
+    CompleteMove_();
     return score;
 }
 
 const GameState &ScrabbleGame::get_game_state() const { return state_; }
+
+void ScrabbleGame::RestoreState(GameState &&state) {
+    state_ = std::move(state);
+}
 
 int ScrabbleGame::width() const {
     return static_cast<int>(state_.board_prices.size());
@@ -434,6 +440,8 @@ void GameState::init_players(std::vector<int64_t> &&players_) {
     playersState.resize(players.size());
     for (size_t i = 0; i < players.size(); ++i)
         FillHand(i);
+    if (bag.empty())
+        end_reason = EndReason::EmptyBag;
 }
 
 int ScrabbleGame::set_players(std::vector<int64_t> players) {
@@ -444,11 +452,11 @@ int ScrabbleGame::set_players(std::vector<int64_t> players) {
 int ScrabbleGame::get_pending_score() const { return state_.score; }
 
 bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
-    int idx = check_if_player_joined(user_id);
-    if (idx == -1)
+    if (state_.end_reason || state_.players.empty() || tiles.empty() ||
+        user_id != whose_move_id())
         return false;
 
-    auto &hand = state_.playersState[idx].hand;
+    auto &hand = state_.playersState[state_.current_player].hand;
 
     auto remaining = hand;
     for (const auto letter : tiles) {
@@ -458,8 +466,8 @@ bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
 
     state_.bag.insert(state_.bag.end(), tiles.begin(), tiles.end());
     hand = std::move(remaining);
-    state_.FillHand(idx);
-    Pass();
+    state_.FillHand(state_.current_player);
+    CompleteMove_();
     return true;
 }
 
@@ -470,9 +478,74 @@ void ScrabbleGame::ClearPlacement() {
 }
 
 void ScrabbleGame::Pass() {
+    if (state_.end_reason || state_.players.empty())
+        return;
+    ++state_.playersState[state_.current_player].passes;
+    ResolveTurn_(state_.current_player);
+}
+
+bool ScrabbleGame::Surrender(int64_t user_id) {
+    const int seat = check_if_player_joined(user_id);
+    if (state_.end_reason || seat < 0 || state_.playersState[seat].surrendered)
+        return false;
+    state_.playersState[seat].surrendered = true;
+    ResolveTurn_(seat);
+    return true;
+}
+
+void ScrabbleGame::CompleteMove_() {
+    for (auto &player : state_.playersState)
+        player.passes = 0;
+    ResolveTurn_(state_.current_player);
+}
+
+void ScrabbleGame::ResolveTurn_(int acting_player) {
+    const auto &players = state_.playersState;
+    const auto passed_twice = [](const PlayerState &player) {
+        return player.surrendered || player.passes >= 2;
+    };
+    if (std::ranges::count(players, false, &PlayerState::surrendered) == 1)
+        state_.end_reason = EndReason::LastPlayer;
+    else if (state_.bag.empty())
+        state_.end_reason = EndReason::EmptyBag;
+    else if (std::ranges::all_of(players, passed_twice))
+        state_.end_reason = EndReason::Passes;
+
+    // An off-turn surrender leaves the current player's draft untouched.
+    if (!state_.end_reason && acting_player != state_.current_player)
+        return;
     ClearPlacement();
-    state_.current_player =
-        (state_.current_player + 1) % static_cast<int>(state_.players.size());
+    if (state_.end_reason)
+        return;
+    do {
+        state_.current_player =
+            (state_.current_player + 1) % static_cast<int>(players.size());
+    } while (players[state_.current_player].surrendered);
+}
+
+std::vector<PlayerResult> GameState::Results(EndReason reason) const {
+    if (reason == EndReason::ForceEnded)
+        return std::vector<PlayerResult>(playersState.size(), {0, "force_ended"});
+
+    std::vector<PlayerResult> results;
+    results.reserve(playersState.size());
+    for (const auto &player : playersState) {
+        const auto ahead = [&](const PlayerState &other) {
+            if (other.surrendered != player.surrendered)
+                return !other.surrendered;
+            return other.score > player.score;
+        };
+        const int place = 1 + std::ranges::count_if(playersState, ahead);
+        results.push_back({place, place == 1 ? "win" : "loss"});
+    }
+
+    if (std::ranges::count(results, 1, &PlayerResult::place) > 1) {
+        for (auto &result : results) {
+            if (result.place == 1)
+                result.outcome = "draw";
+        }
+    }
+    return results;
 }
 
 #ifdef DEBUG

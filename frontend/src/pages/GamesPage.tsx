@@ -34,7 +34,9 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
   }, [session.token, refresh])
 
   async function act(request: RoomAction) {
-    if (request.action === 'end' && !window.confirm('Завершить игру №' + request.game_id + '?')) return
+    if (request.action === 'end' && !window.confirm(
+      'Завершить игру №' + request.game_id + ' для всех? Результат не повлияет на статистику.',
+    )) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -108,8 +110,10 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
                 <span>Джокер · {jokerScoringLabels[room.joker_scoring]}</span>
               </div>
               <div className={styles.actions}>
-                <button className={ui.danger} disabled={busy || loading}
-                  onClick={() => act({ action: 'end', game_id: room.game_id })}>Завершить</button>
+                {room.host_user_name === session.nick && (
+                  <button className={ui.danger} disabled={busy || loading}
+                    onClick={() => act({ action: 'end', game_id: room.game_id })}>Завершить</button>
+                )}
                 <button className={ui.primary} disabled={busy || loading}
                   onClick={() => act({ action: 'join', game_id: room.game_id })}>
                   Войти<ArrowRight size={17} />

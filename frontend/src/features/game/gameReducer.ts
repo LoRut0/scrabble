@@ -1,6 +1,8 @@
 import { messageFor } from '../../shared/api'
 import { russianAlphabet } from '../../shared/field'
-import { myTurn, type GameAction, type Lobby, type ServerFrame, type Snapshot, type TurnAction } from './protocol'
+import {
+  myPlayer, myTurn, type FinalFrame, type GameAction, type Lobby, type ServerFrame, type Snapshot, type TurnAction,
+} from './protocol'
 
 type Cell = { x: number; y: number }
 export type TileTarget = Cell | 'hand'
@@ -8,9 +10,10 @@ export type Placement = Cell & { letter: string; handIndex: number; joker?: bool
 type DraftEdit = Placement[] | 'chooseJoker' | null
 
 export type GameState = {
-  status: 'connecting' | 'reconnecting' | 'lobby' | 'playing' | 'closed'
+  status: 'connecting' | 'reconnecting' | 'lobby' | 'playing' | 'finished' | 'closed'
   lobby: Lobby | null
   snapshot: Snapshot | null
+  final: FinalFrame | null
   draft: Placement[]
   selected: number | null
   jokerCell: Cell | null
@@ -23,7 +26,7 @@ export type GameState = {
 
 const emptyDraft = { draft: [], selected: null, jokerCell: null, score: null }
 export const initialState: GameState = {
-  ...emptyDraft, status: 'connecting', lobby: null, snapshot: null, swap: null,
+  ...emptyDraft, status: 'connecting', lobby: null, snapshot: null, final: null, swap: null,
   submitting: null, history: [], error: '',
 }
 
@@ -40,10 +43,14 @@ export type GameEvent =
 function historyAfter(state: GameState, next: Snapshot) {
   const { snapshot, submitting, history } = state
   const entries = []
+  const surrendered = next.public.players.find((player, index) =>
+    player.surrendered && !snapshot?.public.players[index]?.surrendered)
   if (!snapshot) {
     entries.push('Игра началась.')
   } else if (state.status === 'reconnecting') {
     entries.push('Соединение восстановлено.')
+  } else if (surrendered) {
+    entries.push(surrendered.id === next.private.user_id ? 'Вы сдались.' : (surrendered.nick ?? 'Соперник') + ' сдался.')
   } else if (snapshot.public.current_player !== next.public.current_player) {
     if (submitting?.action === 'pass') entries.push('Вы спасовали.')
     else if (submitting?.action === 'change') entries.push('Обмен фишек: ' + submitting.tiles)
@@ -52,7 +59,7 @@ function historyAfter(state: GameState, next: Snapshot) {
   } else {
     return history
   }
-  if (myTurn(next)) entries.push('Ваш ход.')
+  if (myTurn(next) && (!myTurn(snapshot) || state.status === 'reconnecting')) entries.push('Ваш ход.')
   return [...history, ...entries]
 }
 
@@ -74,36 +81,44 @@ function restoreDraft(frame: Snapshot): Placement[] {
 function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }>): GameState {
   const { frame, settled, replyTo } = event
   if ('error' in frame) {
+    // A failed archive rolls back the move, keeping the previous preview valid.
+    if (frame.error === 'Could not save result') {
+      return { ...state, error: messageFor(frame.error), submitting: null }
+    }
     if (!settled || (replyTo === 'place' && !state.draft.length)) return state
     return {
       ...state, error: messageFor(frame.error), submitting: null,
       score: state.draft.length ? -1 : null,
     }
   }
+  if ('result' in frame) return { ...initialState, status: 'finished', final: frame }
   if (!frame.ongoing) return { ...initialState, status: 'lobby', lobby: frame, error: state.error }
 
-  const turnChanged = state.snapshot?.public.current_player !== frame.public.current_player
+  // Surrendering outside your turn leaves the current player's move intact.
+  const reset = state.snapshot?.public.current_player !== frame.public.current_player
+    || (myPlayer(frame)?.surrendered && !myPlayer(state.snapshot)?.surrendered)
   const resuming = state.status === 'connecting' || state.status === 'reconnecting'
   const draft = resuming && myTurn(frame) ? restoreDraft(frame)
-    : !turnChanged && myTurn(frame) ? state.draft : []
+    : !reset && myTurn(frame) ? state.draft : []
   return {
     ...state,
     lobby: null,
     snapshot: frame,
     status: 'playing',
     history: historyAfter(state, frame),
-    submitting: turnChanged ? null : state.submitting,
-    swap: turnChanged ? null : state.swap,
-    error: turnChanged ? '' : state.error,
+    submitting: reset ? null : state.submitting,
+    swap: reset ? null : state.swap,
+    error: reset ? '' : state.error,
     draft,
-    selected: turnChanged ? null : state.selected,
-    jokerCell: turnChanged ? null : state.jokerCell,
+    selected: reset ? null : state.selected,
+    jokerCell: reset ? null : state.jokerCell,
     // A previous validation or poll must not enable submit for a newer draft.
     score: draft.length && settled ? frame.private.pending_score ?? null : null,
   }
 }
 
 export function gameReducer(state: GameState, event: GameEvent): GameState {
+  if (state.final) return state
   switch (event.type) {
     case 'receive': return receive(state, event)
     case 'reconnecting':

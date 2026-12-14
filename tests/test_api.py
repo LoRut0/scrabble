@@ -46,6 +46,7 @@ async def test_register_conflicts(service_client):
         'passwd': original['passwd'],
     })
     assert resp.status == 200
+    assert resp.headers['X-User-Nick'] == original['nick']
     resp = await service_client.post('/reg', json=other)
     assert resp.status == 200
 

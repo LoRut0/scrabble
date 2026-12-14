@@ -5,7 +5,8 @@ import { errorText, updateRoom, type Session } from '../shared/api'
 import { JokerScoring, jokerScoringLabels } from '../shared/field'
 import { Board, BonusLegend, Hand, JokerDialog } from '../features/game/Board'
 import { Controls, HistoryPanel, Players } from '../features/game/GamePanels'
-import { myTurn, type TurnAction } from '../features/game/protocol'
+import { FinalScores } from '../features/game/FinalScores'
+import { myPlayer, myTurn, type TurnAction } from '../features/game/protocol'
 import { editCell, gameReducer, initialState, moveTile, placement, type Placement } from '../features/game/gameReducer'
 import { useGameSocket } from '../features/game/useGameSocket'
 import { useTileDrag } from '../features/game/useTileDrag'
@@ -14,7 +15,7 @@ import styles from './GameRoomPage.module.css'
 
 export function GameRoomPage({ session, id }: { session: Session; id: number }) {
   const [state, dispatch] = useReducer(gameReducer, initialState)
-  const [starting, setStarting] = useState(false)
+  const [busy, setBusy] = useState(false)
   const send = useGameSocket(id, session.token, dispatch)
   const { lobby, snapshot, status, draft, selected, jokerCell, swap, error } = state
   const jokerScoring = snapshot?.public.joker_scoring ?? lobby?.public?.joker_scoring ?? JokerScoring.Letter
@@ -24,9 +25,10 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
     && lobby.public.num_of_users < lobby.public.player_count
   const playing = status === 'playing'
   const mine = myTurn(snapshot)
+  const spectating = myPlayer(snapshot)?.surrendered
   const currentNick = snapshot?.public.players[snapshot.public.current_player]?.nick
-  const offline = snapshot?.public.players.filter(player => player.connected === false) ?? []
-  const editable = playing && !state.submitting
+  const offline = snapshot?.public.players.filter(player => !player.surrendered && player.connected === false) ?? []
+  const editable = playing && !state.submitting && !busy
   const connected = playing || status === 'lobby'
   const canPlace = editable && mine && !swap && !jokerCell
   const drag = useTileDrag(canPlace, draft, (index, target) => {
@@ -35,15 +37,16 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
     else if (tiles === 'chooseJoker' && target !== 'hand') dispatch({ type: 'joker', cell: target, index })
   })
 
-  async function start() {
-    setStarting(true)
+  async function hostAction(action: 'start' | 'end') {
+    if (action === 'end' && !window.confirm('Завершить игру для всех? Результат не повлияет на статистику.')) return
+    setBusy(true)
     try {
-      await updateRoom(session.token, { action: 'start', game_id: id })
-      send({ action: 'state' })
+      await updateRoom(session.token, { action, game_id: id })
+      if (action === 'start') send({ action: 'state' })
     } catch (reason) {
       dispatch({ type: 'error', message: errorText(reason) })
     } finally {
-      setStarting(false)
+      setBusy(false)
     }
   }
 
@@ -61,6 +64,16 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
 
   function submit(command: TurnAction) {
     if (send(command)) dispatch({ type: 'send', command })
+  }
+
+  if (state.final) {
+    return (
+      <>
+        <title>{'Итоги игры №' + id + ' | Scrabble'}</title>
+        <Header nick={session.nick} back />
+        <FinalScores id={id} frame={state.final} />
+      </>
+    )
   }
 
   return (
@@ -101,8 +114,8 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                         {!canStart && <p>Дождитесь, пока создатель комнаты начнёт игру.</p>}
                         {error && <p role="alert" className={ui.error}>{error}</p>}
                         {canStart && (
-                          <button className={ui.primary} disabled={starting || waitingForPlayers} onClick={start}>
-                            {starting ? 'Запуск…' : 'Начать игру'}
+                          <button className={ui.primary} disabled={busy || waitingForPlayers} onClick={() => hostAction('start')}>
+                            {busy ? 'Запуск…' : 'Начать игру'}
                           </button>
                         )}
                       </>
@@ -121,8 +134,10 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
             </div>
             {snapshot && playing && (
               <>
-                <Hand hand={snapshot.private.hand} jokerScoring={jokerScoring} draft={draft} selected={selected} swap={swap}
-                  enabled={editable && (mine || !!swap)} onSelect={index => dispatch({ type: 'select', index })} />
+                {!spectating && (
+                  <Hand hand={snapshot.private.hand} jokerScoring={jokerScoring} draft={draft} selected={selected} swap={swap}
+                    enabled={editable && (mine || !!swap)} onSelect={index => dispatch({ type: 'select', index })} />
+                )}
                 <div className={styles.hint} aria-live="polite">
                   <strong data-turn={mine}>
                     {mine ? 'Ваш ход' : snapshot.public.player_count > 2 && currentNick
@@ -137,7 +152,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
             )}
           </section>
           <Players snapshot={snapshot} />
-          <Controls state={state} onSend={submit} onReset={() => changeDraft([])}
+          <Controls state={state} busy={busy} onEnd={() => hostAction('end')} onSend={submit} onReset={() => changeDraft([])}
             onSwap={() => dispatch({ type: 'swap' })} />
         </div>
         {playing && snapshot && offline.length > 0 && (

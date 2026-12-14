@@ -1,6 +1,7 @@
 #include "http_handlers.hpp"
 #include "field_json.hpp"
 #include "game_profiles.hpp"
+#include "profile.hpp"
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -261,9 +262,7 @@ inline constexpr std::string_view UpdateAuthToken = R"~(
  * @retval {password_hash}
  */
 inline constexpr std::string_view LoginQueryNick = R"~(
-    SELECT 
-        c.password_hash,
-        c.user_id
+    SELECT c.password_hash, c.user_id, u.username
     FROM users u
     JOIN user_credentials c ON u.id = c.user_id
     WHERE u.username = $1
@@ -274,9 +273,7 @@ inline constexpr std::string_view LoginQueryNick = R"~(
  * @retval {password_hash}
  */
 inline constexpr std::string_view LoginQueryEmail = R"~(
-    SELECT 
-        c.password_hash, 
-        c.user_id
+    SELECT c.password_hash, c.user_id, u.username
     FROM users u
     JOIN user_credentials c ON u.id = c.user_id
     WHERE u.email = $1
@@ -290,7 +287,8 @@ bool LoginHandler::define_login_type_(const std::string &login) const {
 
 LoginHandler::LoginStatus
 LoginHandler::login_checker_(const std::string &login,
-                             const std::string &passwd, int &user_id) const {
+                             const std::string &passwd,
+                             ScrabbleGame::RoomPlayer &player) const {
     storages::sqlite::ResultSet result =
         define_login_type_(login)
             ? sqlite_client_->Execute(
@@ -306,7 +304,7 @@ LoginHandler::login_checker_(const std::string &login,
     bool login_success = VerifyPassword(passwd, user_info->passwd_hash);
     if (!login_success)
         return LoginStatus::PasswdIncorrect;
-    user_id = user_info->user_id;
+    player = {user_info->user_id, std::move(user_info->nick)};
     return LoginStatus::OK;
 };
 
@@ -340,14 +338,12 @@ LoginHandler::HandleRequest(server::http::HttpRequest &request,
     const std::string login = body_json["login"].As<std::string>();
     const std::string passwd = body_json["passwd"].As<std::string>();
 
-    int user_id;
-    LoginStatus login_status = login_checker_(login, passwd, user_id);
-
-    SessionTokens tokens;
+    ScrabbleGame::RoomPlayer player;
+    LoginStatus login_status = login_checker_(login, passwd, player);
 
     std::string raw_token_for_client;
     if (login_status == LoginStatus::OK) {
-        login_status = get_token_for_client_(user_id, raw_token_for_client);
+        login_status = get_token_for_client_(player.id, raw_token_for_client);
     }
 
     switch (login_status) {
@@ -363,6 +359,11 @@ LoginHandler::HandleRequest(server::http::HttpRequest &request,
         return {"InternalFailure"};
     case LoginStatus::OK:
         request.SetResponseStatus(server::http::HttpStatus::OK);
+        // Keep the text token response compatible with existing clients.
+        request.GetHttpResponse().SetHeader(std::string{"X-User-Nick"},
+                                            player.nick);
+        request.GetHttpResponse().SetHeader(
+            std::string{"Access-Control-Expose-Headers"}, "X-User-Nick");
         break;
     }
 
@@ -384,14 +385,6 @@ inline constexpr std::string_view SqlInsertNewGame = R"~(
     RETURNING id
 )~";
 /*
- * @brief deletes game by id
- * @param {id} id of game
- */
-inline constexpr std::string_view SqlDeleteGame = R"~(
-    DELETE FROM games
-        WHERE id = $1
-)~";
-/*
  * @brief finds existing game hosted by user (if any)
  * @param {host_user_id} user id
  * @notes plain SELECT on purpose: a write (RETURNING) query matching
@@ -403,16 +396,6 @@ inline constexpr std::string_view SqlSelectGameByHost = R"~(
     SELECT id
     FROM games
         WHERE host_user_id = $1
-)~";
-/*
- * @brief deletes game if user is host
- * @param {id} game id
- * @param {host_user_id} user id
- */
-inline constexpr std::string_view SqlDeleteGameWithHostCheck = R"~(
-    DELETE FROM games
-    WHERE id = $1
-        AND host_user_id = $2;
 )~";
 inline constexpr std::string_view SqlInsertNewUserInGame = R"~(
     INSERT INTO game_users(game_id, user_id)
@@ -435,12 +418,13 @@ inline constexpr std::string_view SqlPlayerByJti = R"~(
 )~";
 
 ScrabbleGame::RoomPlayer
-GameHandler::player_from_token_(const std::string &token) const {
+PlayerFromToken(const storages::sqlite::ClientPtr &client,
+                const std::string &token) {
     const std::string jti = userver::crypto::hash::Sha256(token);
-    auto player =
-        sqlite_client_->Execute(storages::sqlite::OperationType::kReadOnly,
+    auto player = client
+                      ->Execute(storages::sqlite::OperationType::kReadOnly,
                                 SqlPlayerByJti.data(), jti)
-            .AsOptionalSingleRow<ScrabbleGame::RoomPlayer>();
+                      .AsOptionalSingleRow<ScrabbleGame::RoomPlayer>();
     if (!player)
         throw server::handlers::ClientError(
             server::handlers::ExternalBody{"invalid token from user"});
@@ -518,9 +502,14 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
     LOG_DEBUG() << "create_game_: after select field extract, had_game="
                 << (bool)game_id;
     if (game_id) {
-        sqlite_client_->Execute(storages::sqlite::OperationType::kReadWrite,
-                                SqlDeleteGame.data(), *game_id);
-        game_storage_client_->delete_room(*game_id, user_id);
+        if (auto room = game_storage_client_->get_game_room(*game_id)) {
+            room->close_if_host(user_id);
+        } else {
+            // A server restart can leave an orphaned SQLite row without a game.
+            sqlite_client_->Execute(storages::sqlite::OperationType::kReadWrite,
+                                    "DELETE FROM games WHERE id = $1 AND host_user_id = $2",
+                                    *game_id, user_id);
+        }
     }
     LOG_DEBUG() << "create_game_: before insert";
 
@@ -532,8 +521,17 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
     LOG_DEBUG() << "create_game_: after insert field extract, new_game_id="
                 << new_game_id;
 
+    // The room may outlive this HTTP request. A weak reference avoids a
+    // cycle between storage and its rooms, including games closed over WS.
+    auto on_close = [db = sqlite_client_, storage = std::weak_ptr{game_storage_client_},
+                     new_game_id, user_id](const ScrabbleGame::GameState &state,
+                                           const ScrabbleGame::GameResult &result) {
+        ArchiveGame(db, new_game_id, user_id, state, result);
+        if (auto rooms = storage.lock())
+            rooms->remove_room(new_game_id);
+    };
     game_storage_client_->new_room(std::make_shared<ScrabbleGame::GameRoom>(
-        new_game_id, host, std::move(game)));
+        new_game_id, host, std::move(game), std::move(on_close)));
     LOG_DEBUG() << "create_game_: done";
 
     request.SetResponseStatus(server::http::HttpStatus::OK);
@@ -590,19 +588,8 @@ std::string GameHandler::end_game_(server::http::HttpRequest &request,
         userver::formats::json::FromString(request.RequestBody());
     const int game_id = json["game_id"].As<int>();
 
-    storages::sqlite::ExecutionResult result =
-        sqlite_client_
-            ->Execute(
-                userver::storages::sqlite::OperationType::kReadWrite,
-                SqlDeleteGameWithHostCheck.data(), game_id, user_id)
-            .AsExecutionResult();
-
-    if (result.rows_affected == 0) {
-        request.SetResponseStatus(server::http::HttpStatus::kBadRequest);
-        return "User is not host";
-    }
-
-    if (!game_storage_client_->delete_room(game_id, user_id)) {
+    auto room = game_storage_client_->get_game_room(game_id);
+    if (!room || !room->close_if_host(user_id)) {
         request.SetResponseStatus(server::http::HttpStatus::kBadRequest);
         return "User is not host";
     }
@@ -679,7 +666,8 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     formats::json::Value json =
         userver::formats::json::FromString(request.RequestBody());
     const std::string action = json["action"].As<std::string>();
-    const auto player = player_from_token_(json["token"].As<std::string>());
+    const auto player =
+        PlayerFromToken(sqlite_client_, json["token"].As<std::string>());
 
     LOG_DEBUG() << "action = " << action;
     LOG_DEBUG() << "user_id = " << player.id;

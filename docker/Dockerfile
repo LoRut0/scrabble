@@ -35,7 +35,7 @@ RUN mkdir -p /workspace/data/sql && chown 1000:1000 /workspace/data/sql
 COPY --from=build /usr/local/bin/userver-service /usr/local/bin/
 COPY --from=dictionary /workspace/dictionary/data/dictionary.sqlite3 dictionary/data/
 COPY static_config.yaml ./
-COPY sqlite/users_1.sql sqlite/
+COPY sqlite/users_1.sql sqlite/migrate_game_endings.sql sqlite/
 COPY docker/sql_create_table.sh /usr/local/bin/
 USER 1000:1000
 CMD ["sh", "-c", "sql_create_table.sh && exec userver-service --config /workspace/static_config.yaml"]

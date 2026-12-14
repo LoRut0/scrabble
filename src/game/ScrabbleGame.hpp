@@ -54,6 +54,15 @@ using Letters = std::vector<std::vector<std::optional<Tile>>>;
 struct PlayerState {
     std::vector<char32_t> hand;
     int score = 0;
+    int passes = 0; // Since anyone last submitted a word or exchanged tiles.
+    bool surrendered = false;
+};
+
+enum class EndReason { Passes, EmptyBag, LastPlayer, ForceEnded };
+
+struct PlayerResult {
+    int place; // Force-ended games have no ranking and use zero.
+    std::string outcome;
 };
 
 struct GameState {
@@ -61,8 +70,8 @@ struct GameState {
     friend class ViewBuilder;
 
     // max num of tiles in player hand
-    const unsigned long TILES_MAX_IN_HAND;
-    const JokerScoring joker_scoring;
+    unsigned long TILES_MAX_IN_HAND;
+    JokerScoring joker_scoring;
 
     // Coordinates and assigned tiles in the order sent by the player.
     std::vector<std::vector<int>> new_tiles_coordinates;
@@ -82,6 +91,10 @@ struct GameState {
     std::vector<char32_t> bag;
     // Count successful placements only. Passing and exchanging leave the board unchanged.
     int submitted_moves = 0;
+    std::optional<EndReason> end_reason;
+    // Same seat order as players and playersState.
+    std::vector<PlayerResult> Results(EndReason reason) const;
+
     // Both matrices use [x][y]. A bonus is active while its square is empty.
     Letters board_letters;
     Prices board_prices;
@@ -165,6 +178,8 @@ class ScrabbleGame {
     int SubmitWord();
 
     const GameState &get_game_state() const;
+    // Roll back a final action if the room failed to persist its results.
+    void RestoreState(GameState &&state);
     int width() const;
     int height() const;
 
@@ -212,13 +227,16 @@ class ScrabbleGame {
      */
     void Pass();
 
+    // A player can surrender even during another player's turn.
+    bool Surrender(int64_t user_id);
+
     /*
      * @brief exchanges tiles from the given player's hand with new ones from
      * the bag
      * @param {user_id} id of the player whose hand is modified
      * @param {tiles} tiles to return to the bag
      * @retval {true} OK
-     * @retval {false} player doesn't have one of the requested tiles
+     * @retval {false} invalid turn, empty exchange or missing tiles
      */
     bool Change(const int64_t user_id, std::vector<char32_t> tiles);
 
@@ -241,6 +259,9 @@ class ScrabbleGame {
 
     GameState state_;
     std::function<bool(const std::u32string &word)> word_checker;
+
+    void CompleteMove_();
+    void ResolveTurn_(int acting_player);
 
     /*
      * @brief Checks the pending placement inside TryPlaceTiles()

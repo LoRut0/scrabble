@@ -64,6 +64,11 @@ export function openGameSocket(id: number, token: string, dispatch: Dispatch<Gam
         }
         const replyTo = outstanding.shift()
         dispatch({ type: 'receive', frame, replyTo, settled: !outstanding.length })
+        if ('result' in frame) {
+          // The room is gone. Keep its final scores instead of polling or reconnecting.
+          close()
+          return
+        }
         if (!outstanding.length) {
           window.clearTimeout(timer)
           timer = window.setTimeout(() => {

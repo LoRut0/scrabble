@@ -245,7 +245,10 @@ async def test_room_keeps_its_settings_after_profile_changes(player, register_pl
             assert await receive(host_ws) == {'error': 'Coordinates out of board'}
         await host_ws.send(json.dumps({'action': 'pass'}))
         host_after, guest_after = await receive(host_ws), await receive(guest_ws)
-        assert host_after['public'] == guest_after['public'] == {**public, 'current_player': 1}
+        first, second = public['players']
+        assert host_after['public'] == guest_after['public'] == {
+            **public, 'current_player': 1, 'players': [{**first, 'passes': 1}, second],
+        }
         assert 'pending_score' not in host_after['private']
         assert guest_after['private'] == {**other['private'], 'pending_score': -1}
 

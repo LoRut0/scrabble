@@ -73,6 +73,9 @@ struct SessionTokens {
 
 SessionTokens GenerateSessionTokens();
 
+ScrabbleGame::RoomPlayer PlayerFromToken(const storages::sqlite::ClientPtr &client,
+                                        const std::string &token);
+
 class LoginHandler final : public server::handlers::HttpHandlerBase {
   public:
     // `kName` is used as the component name in static config
@@ -100,11 +103,13 @@ class LoginHandler final : public server::handlers::HttpHandlerBase {
     struct UserDBInfo {
         std::string passwd_hash;
         int user_id;
+        std::string nick;
     };
     storages::sqlite::ClientPtr sqlite_client_;
 
     LoginStatus login_checker_(const std::string &login,
-                               const std::string &passwd, int &user_id) const;
+                               const std::string &passwd,
+                               ScrabbleGame::RoomPlayer &player) const;
     /*
      * @brief defines if user submited email or nickname
      *
@@ -187,8 +192,6 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
      * @returns vector with info about game servers
      */
     std::vector<GameInfo> list_games_helper_() const;
-
-    ScrabbleGame::RoomPlayer player_from_token_(const std::string &token) const;
 
     storages::sqlite::ClientPtr sqlite_client_;
 

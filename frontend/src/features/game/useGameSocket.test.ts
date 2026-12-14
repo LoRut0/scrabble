@@ -88,6 +88,33 @@ describe('game connection', () => {
     expect(sockets).toHaveLength(2)
   })
 
+  it('stops polling as soon as the server sends a final result', () => {
+    const dispatch = vi.fn()
+    const game = openGameSocket(42, 'token', dispatch)
+    vi.advanceTimersByTime(0)
+    const socket = sockets[0]
+    socket.open()
+    socket.snapshot()
+    const frame = {
+      ongoing: false,
+      private: { user_id: 5 },
+      result: {
+        reason: 'force_ended',
+        players: [
+          { id: 5, nick: 'Alice', score: 7, place: null, surrendered: false, outcome: 'force_ended' },
+          { id: 6, nick: 'Bob', score: 3, place: null, surrendered: false, outcome: 'force_ended' },
+        ],
+      },
+    }
+    socket.onmessage?.({ data: JSON.stringify(frame) })
+    expect(vi.getTimerCount()).toBe(0)
+    expect(game.send({ action: 'surrender' })).toBe(false)
+    socket.close(1006)
+    vi.advanceTimersByTime(60_000)
+    expect(sockets).toHaveLength(1)
+    expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'receive', frame }))
+  })
+
   it.each([1000, 1007, 1008])('stops after terminal close %i', code => {
     const dispatch = vi.fn()
     const game = openGameSocket(42, 'token', dispatch)

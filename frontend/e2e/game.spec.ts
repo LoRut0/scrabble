@@ -25,6 +25,22 @@ async function expectLobby(host: Page, guest: Page) {
   await expect(button(guest, 'Начать игру')).toHaveCount(0)
 }
 
+async function expectEnding(page: Page, heading: string, reason: string, playerCount = 2) {
+  await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+  await expect(page.getByText(reason, { exact: true })).toBeVisible()
+  const rows = page.getByRole('list', { name: 'Итоги игры' }).getByRole('listitem')
+  await expect(rows).toHaveCount(playerCount)
+  await expect(button(page, 'Пас')).toHaveCount(0)
+  await expect(button(page, 'Сдаться')).toHaveCount(0)
+  return rows
+}
+
+async function openResultHistory(page: Page) {
+  await page.getByRole('link', { name: 'Мой профиль' }).click()
+  // Both the standings and profile use list items. Wait for navigation first.
+  await expect(page.getByRole('heading', { name: 'Последние игры' })).toBeVisible()
+}
+
 async function gameRequests(page: Page) {
   const token = await page.evaluate(() => localStorage.getItem('auth_token'))
   return (action: string, settings: object = {}) =>
@@ -74,6 +90,16 @@ async function openingTiles(host: Page, guest: Page) {
   throw new Error('Не удалось подобрать допустимую и недопустимую пару фишек')
 }
 
+async function placeOpening(player: Page, tiles: readonly [Tile, Tile]) {
+  for (const [i, tile] of tiles.entries()) {
+    await hand(player).nth(tile.index).click()
+    await cell(player, 7 + i, 7).click()
+  }
+  const points = String(2 * (tiles[0].points + tiles[1].points))
+  await expect(score(player)).toHaveText(points)
+  return points
+}
+
 async function crossingTiles(host: Page, guest: Page) {
   // Both rows and both columns must be words, e.g. ОН over ТО gives ОТ and НО.
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -120,10 +146,14 @@ test('регистрация, вход по нику и по почте, про�
   await button(page, 'Вход').click()
   await expect(page.getByLabel('Логин или email')).toHaveValue('login-draft')
   const { nick, email, password } = await register(page)
+  // A session from before nickname support may contain the email in the header.
+  await page.evaluate(value => localStorage.setItem('user_nick', value), email)
   await page.goto('/profile.html')
   await expect(page.getByRole('heading', { name: nick })).toBeVisible()
+  await expect(page.getByText('Пока нет завершённых игр')).toBeVisible()
   await capture(page, 'profile')
   await page.getByRole('link', { name: 'К играм' }).click()
+  await expect(page.getByRole('link', { name: nick })).toBeVisible()
   await page.goto('/game_room.html?game_id=oops')
   await expect(page).toHaveURL(/\/games$/)
   for (const login of [email, nick]) {
@@ -137,8 +167,54 @@ test('регистрация, вход по нику и по почте, про�
     await button(page, 'Войти').click()
     await expect(page).toHaveURL(/\/games$/)
     await page.goto('/game_list.html')
-    await expect(page.getByRole('link', { name: login })).toBeVisible()
+    await expect(page.getByRole('link', { name: nick })).toBeVisible()
   }
+})
+
+test('история игрока сохраняет загруженные партии при ошибке следующей страницы', async ({ page }) => {
+  const { nick } = await register(page)
+  const games = Array.from({ length: 11 }, (_, i) => ({
+    game_id: 11 - i, finished_at: new Date(Date.UTC(2026, 11, 12 - i, 16, 20)).toISOString(),
+    score: 24, place: i >= 6 ? 2 : 1, outcome: i >= 6 ? 'loss' : i === 5 ? 'draw' : 'win',
+    opponents: [{ nick: 'Alex', score: i >= 6 ? 37 : i === 5 ? 24 : 15 }],
+  }))
+  games[0].opponents.push({ nick: 'Maria', score: 12 }, { nick: 'Ivan', score: 8 })
+  let fail = true
+  await page.route('**/api/profile', async route => {
+    const { before_game_id } = route.request().postDataJSON()
+    if (before_game_id !== undefined) {
+      expect(before_game_id).toBe(2)
+      if (fail) {
+        fail = false
+        return route.fulfill({ status: 500 })
+      }
+    }
+    await route.fulfill({ json: {
+      user: { id: 1, nick, created_at: '2026-01-15T10:00:00Z' },
+      // Another tab finishes a game while the user is paging through history.
+      statistics: before_game_id
+        ? { games_played: 12, wins: 6, draws: 1, losses: 5, win_rate: 50, average_score: 24, best_score: 24, total_points: 288 }
+        : { games_played: 11, wins: 5, draws: 1, losses: 5, win_rate: 45.45, average_score: 24, best_score: 24, total_points: 264 },
+      recent_games: before_game_id ? games.slice(10) : games.slice(0, 10),
+      has_more: !before_game_id,
+    } })
+  })
+  await page.goto('/profile')
+  const rows = page.getByRole('listitem')
+  await expect(rows).toHaveCount(10)
+  await expect(rows.first()).toContainText('1 место из 4')
+  await expect(rows.nth(5)).toContainText('Ничья')
+  await capture(page, 'history')
+  await page.setViewportSize({ width: 320, height: 720 })
+  await capture(page, 'history-small')
+  await button(page, 'Показать ещё').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(rows).toHaveCount(10)
+  await button(page, 'Повторить').click()
+  await expect(rows).toHaveCount(11)
+  await expect(page.getByText('45,5%')).toBeVisible()
+  await expect(rows.last()).toContainText('№1 ·')
+  await expect(button(page, 'Показать ещё')).toHaveCount(0)
 })
 
 test('выход и смена аккаунта в другой вкладке сбрасывают комнату', async ({ page, context }) => {
@@ -148,7 +224,7 @@ test('выход и смена аккаунта в другой вкладке �
   await expect(button(page, 'Начать игру')).toBeVisible()
   const other = await context.newPage()
   await other.goto('/profile')
-  await button(other, 'Выйти из аккаунта').click()
+  await button(other, 'Выйти').click()
   await expect(page).toHaveURL(/\/$/)
   const replacement = await register(other)
   await expect(page).toHaveURL(/\/games$/)
@@ -175,6 +251,8 @@ test('создание и завершение комнаты с подтвер�
   page.once('dialog', dialog => dialog.accept())
   await item.getByText('Завершить').click()
   await expect(item).toHaveCount(0)
+  await page.getByRole('link', { name: nick }).click()
+  await expect(page.getByText('Пока нет завершённых игр')).toBeVisible()
 })
 
 test('шаблон и ошибки настройки поля не заменяют комнату', async ({ page }) => {
@@ -308,7 +386,7 @@ test('выбор избранного профиля и настройка по�
   await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '0')
 })
 
-test('шесть игроков занимают места и ходят по очереди', async ({ page: host, browser, baseURL }) => {
+test('шесть игроков ходят по очереди и завершают игру вничью после двух кругов пасов', async ({ page: host, browser, baseURL }) => {
   test.slow()
   const { nick } = await register(host)
   await button(host, 'Создать игру').click()
@@ -356,13 +434,23 @@ test('шесть игроков занимают места и ходят по �
     await button(page, 'Пас').click()
   }
   await expect(button(host, 'Пас')).toBeEnabled()
+  for (const page of players) await button(page, 'Пас').click()
+  for (const page of players) {
+    await expectEnding(page, 'Ничья', 'Все оставшиеся игроки дважды подряд спасовали.', 6)
+  }
+  await capture(players[5], 'six-player-draw-mobile')
+  await openResultHistory(host)
+  await expect(host.getByRole('listitem')).toContainText('Ничья')
+  await expect(host.getByRole('listitem')).toContainText('Два круга пасов')
+  await expect(host.getByRole('listitem')).toContainText('1 место из 6')
+  await expect(host.locator('[data-result=draw] dd')).toHaveText('1')
   await Promise.all(players.slice(1).map(guest => guest.close()))
 })
 
-test('разовая настройка на 65 фишек и обмен на телефоне', async ({ page: host, browser, baseURL }) => {
+test('обмен на телефоне и победа по очкам после последней фишки из мешка', async ({ page: host, browser, baseURL }) => {
   const guest = await browser.newPage({ baseURL, viewport: phone, hasTouch: true })
   const { nick } = await register(host)
-  await register(guest)
+  const { nick: guestNick } = await register(guest, randomUUID().replaceAll('-', ''))
   await button(host, 'Создать игру').click()
   const create = button(host, 'Создать с этим полем')
   for (const invalid of ['', '2.5', '66']) {
@@ -388,6 +476,7 @@ test('разовая настройка на 65 фишек и обмен на т
     expect(await group.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   }
   await button(host, 'Пас').click()
+  await expect(guest.getByText('Пасов подряд · 1 из 2')).toBeVisible()
   await button(guest, 'Поменять фишки').tap()
   await hand(guest).first().tap()
   await hand(guest).last().tap()
@@ -395,12 +484,36 @@ test('разовая настройка на 65 фишек и обмен на т
   await capture(guest, 'hand-65-mobile')
   await button(guest, 'Подтвердить обмен (2)').tap()
   await expect(button(host, 'Пас')).toBeEnabled()
+  await expect(host.getByText(/Пасов подряд/)).toHaveCount(0)
   await expect(guest.getByRole('log')).toContainText('Обмен фишек')
   const after = await rack(guest)
   await guest.reload()
   await expect(hand(guest)).toHaveCount(65)
   expect(await rack(guest)).toEqual(after)
   await expect(guest.getByText('Осталось фишек').locator('strong')).toHaveText('1')
+
+  const { valid } = await openingTiles(host, guest)
+  const points = await placeOpening(host, valid)
+  await button(host, 'Отправить слово').click()
+  for (const page of [host, guest]) {
+    const rows = await expectEnding(page, page === host ? 'Вы победили!' : 'Поражение', 'В мешке закончились фишки.')
+    await expect(rows.first()).toContainText(nick)
+    await expect(rows.locator('strong')).toHaveText([points, '0'])
+  }
+  await capture(guest, 'empty-bag-mobile')
+  await openResultHistory(host)
+  const result = host.getByRole('listitem')
+  await expect(result).toHaveCount(1)
+  await expect(result).toContainText(guestNick)
+  await expect(result).toContainText(points + ' : 0')
+  await expect(result).toContainText('Победа')
+  await expect(result).toContainText('Мешок пуст')
+  await expect(host.getByText('100%')).toBeVisible()
+  await capture(host, 'profile-winner')
+  await host.setViewportSize(phone)
+  await host.reload()
+  await expect(result).toContainText(guestNick)
+  await capture(host, 'profile-winner-mobile')
   await guest.close()
 })
 
@@ -702,6 +815,66 @@ async function joinTogether(host: Page, guest: Page, tiles?: number) {
   return { nick, game_id: Number(host.url().split('/').at(-1)) }
 }
 
+test('сдавшийся игрок наблюдает за партией, последний участник побеждает даже с меньшим счётом', async ({ page: host, browser, baseURL }) => {
+  const spectator = await browser.newPage({ baseURL, viewport: phone })
+  const winner = await browser.newPage({ baseURL })
+  const { nick } = await register(host)
+  await button(host, 'Создать игру').click()
+  await playerCount(host).selectOption('3')
+  await button(host, 'Создать с этим полем').click()
+  await room(host, nick).getByText('Войти').click()
+  await register(spectator)
+  await room(spectator, nick).getByText('Войти').click()
+  await expect(host.getByText('Игроков: 2 из 3')).toBeVisible()
+  const { nick: winnerNick } = await register(winner)
+  await room(winner, nick).getByText('Войти').click()
+  await button(host, 'Начать игру').click()
+  await expect(hand(host)).toHaveCount(7)
+  const letter = (await rack(host)).find(tile => tile.letter !== '*')!
+  await hand(host).nth(letter.index).click()
+  await cell(host, 7, 7).click()
+  await expect(host.getByRole('alert')).toContainText('Добавьте букву')
+
+  await expect(button(spectator, 'Пас')).toBeDisabled()
+  spectator.once('dialog', dialog => dialog.dismiss())
+  await button(spectator, 'Сдаться').click()
+  await expect(button(spectator, 'Сдаться')).toBeEnabled()
+  spectator.once('dialog', dialog => dialog.accept())
+  await button(spectator, 'Сдаться').click()
+  const watching = spectator.getByText('Вы сдались. Можно наблюдать за игрой.')
+  await expect(watching).toBeVisible()
+  await spectator.reload()
+  await expect(watching).toBeVisible()
+  await expect(button(spectator, 'Сдаться')).toHaveCount(0)
+  await expect(button(spectator, 'Пас')).toHaveCount(0)
+  await expect(hand(spectator)).toHaveCount(0)
+  await expect(cell(spectator, 7, 7)).toHaveAttribute('data-state', 'empty')
+  await expect(host.getByText('Сдался', { exact: true })).toBeVisible()
+  await expect(cell(host, 7, 7)).toHaveText(letter.letter)
+  await button(host, 'Сбросить ход').click()
+  const { valid } = await openingTiles(host, winner)
+  const points = await placeOpening(host, valid)
+  await button(host, 'Отправить слово').click()
+  await expect(cell(spectator, 7, 7)).toHaveAttribute('data-state', 'placed')
+  await capture(spectator, 'surrender-mobile')
+  await button(winner, 'Пас').click()
+  await expect(button(host, 'Пас')).toBeEnabled()
+  host.once('dialog', dialog => dialog.accept())
+  await button(host, 'Сдаться').click()
+  for (const page of [winner, host, spectator]) {
+    const rows = await expectEnding(page, page === winner ? 'Вы победили!' : 'Поражение',
+      'В игре остался один участник.', 3)
+    await expect(rows.first()).toContainText(winnerNick)
+    await expect(rows.first().locator('strong')).toHaveText('0')
+    await expect(rows.filter({ hasText: nick }).locator('strong')).toHaveText(points)
+    await expect(rows.filter({ hasText: 'Сдался' })).toHaveCount(2)
+    await openResultHistory(page)
+    await expect(page.getByRole('listitem')).toContainText(page === winner ? 'Победа' : 'Поражение')
+    await expect(page.getByRole('listitem')).toContainText(page === winner ? '1 место из 3' : 'Вы сдались.')
+  }
+  await Promise.all([spectator.close(), winner.close()])
+})
+
 test('перетаскивание фишек между рукой и полем сохраняет черновик до отправки', async ({ page: host, browser, baseURL }) => {
   const guest = await browser.newPage({ baseURL })
   const placements: number[][][] = []
@@ -820,11 +993,11 @@ for (const mode of [1, 2] as const) {
 async function playJoker(host: Page, guest: Page, mode: 1 | 2) {
   const { nick } = await register(host)
   await register(guest)
-  // Deal 130 of 131 tiles so at least one player is guaranteed a joker.
+  // Leave three tiles so the board stays visible after the two-letter word.
   await button(host, 'Настройки игры по умолчанию').click()
   await button(host, 'Новый профиль').click()
   await host.getByLabel('Название профиля').fill('Джокеры')
-  await handSize(host).fill('65')
+  await handSize(host).fill('64')
   await expect(jokerScoring(host)).toHaveValue('1')
   if (mode === 2) await jokerScoring(host).selectOption('2')
   await button(host, 'Сохранить профиль').click()
@@ -840,9 +1013,20 @@ async function playJoker(host: Page, guest: Page, mode: 1 | 2) {
   await room(guest, nick).getByText('Войти').click()
   await expectLobby(host, guest)
   await button(host, 'Начать игру').click()
-  for (const page of [host, guest]) await expect(hand(page)).toHaveCount(65)
+  for (const page of [host, guest]) await expect(hand(page)).toHaveCount(64)
 
-  const hostHasJoker = (await rack(host)).some(tile => tile.letter === '*')
+  // If all three jokers stayed in the bag, exchange one tile until we draw one.
+  const hasJoker = async (page: Page) => (await rack(page)).some(tile => tile.letter === '*')
+  if (!await hasJoker(guest)) {
+    for (let i = 0; i < 10 && !await hasJoker(host); i++) {
+      await button(host, 'Поменять фишки').click()
+      await hand(host).first().click()
+      await button(host, 'Подтвердить обмен (1)').click()
+      await button(guest, 'Пас').click()
+      await expect(button(host, 'Пас')).toBeEnabled()
+    }
+  }
+  const hostHasJoker = await hasJoker(host)
   const [player, other] = hostHasJoker ? [host, guest] : [guest, host]
   if (!hostHasJoker) await button(host, 'Пас').click()
   await player.setViewportSize(phone)
@@ -914,18 +1098,18 @@ test('обновление страницы в лобби и во время х�
   for (const player of [host, guest]) await expect(hand(player)).toHaveCount(7)
 
   const { valid } = await openingTiles(host, guest)
+  await button(host, 'Пас').click()
+  await button(guest, 'Пас').click()
+  await expect(host.getByText(/Пасов подряд/)).toHaveCount(2)
   const hostHand = await rack(host)
   const guestHand = await rack(guest)
-  for (const [i, tile] of valid.entries()) {
-    await hand(host).nth(tile.index).click()
-    await cell(host, 7 + i, 7).click()
-  }
+  const points = await placeOpening(host, valid)
   await expect(button(host, 'Отправить слово')).toBeEnabled()
-  const points = await score(host).innerText()
   await host.reload()
   await expect(hand(host)).toHaveCount(7)
   expect(await rack(host)).toEqual(hostHand)
   await expect(host.locator('[data-state=pending]')).toHaveCount(2)
+  await expect(host.getByText(/Пасов подряд/)).toHaveCount(2)
   await expect(score(host)).toHaveText(points)
   await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'empty')
   await button(host, 'Отправить слово').click()
@@ -934,13 +1118,21 @@ test('обновление страницы в лобби и во время х�
   await expect(button(guest, 'Пас')).toBeEnabled()
   expect(await rack(guest)).toEqual(guestHand)
   for (const player of [host, guest]) {
+    await expect(player.getByText(/Пасов подряд/)).toHaveCount(0)
     await expect(cell(player, 7, 7)).toHaveText(valid[0].letter)
     await expect(cell(player, 8, 7)).toHaveText(valid[1].letter)
     await expect(player.locator('[aria-current=false] strong')).toHaveText(points)
     await expect(player.getByText('Осталось фишек')).toContainText('115')
   }
-  await button(guest, 'Пас').click()
-  await expect(button(host, 'Пас')).toBeEnabled()
+  for (const page of [guest, host, guest, host]) await button(page, 'Пас').click()
+  for (const page of [host, guest]) {
+    const rows = await expectEnding(page, page === host ? 'Вы победили!' : 'Поражение',
+      'Все оставшиеся игроки дважды подряд спасовали.')
+    await expect(rows.locator('strong')).toHaveText([points, '0'])
+  }
+  await openResultHistory(guest)
+  await expect(guest.getByRole('listitem')).toContainText('Поражение')
+  await expect(guest.locator('[data-result=loss] dd')).toHaveText('1')
   await guest.close()
 })
 
@@ -1023,10 +1215,16 @@ test('места сохраняются без подключений, нова�
   await button(replacement, 'Пас').click()
   await expect(button(host, 'Пас')).toBeEnabled()
   await expect(host.getByText(/Соперник не в сети/)).toHaveCount(0)
-  expect((await game('end', { game_id })).ok()).toBe(true)
+  await expect(button(replacement, 'Завершить игру')).toHaveCount(0)
+  const guestRequest = await gameRequests(replacement)
+  const denied = await guestRequest('end', { game_id })
+  expect(denied.status()).toBe(400)
+  expect(await denied.text()).toBe('User is not host')
+  host.once('dialog', dialog => dialog.accept())
+  await button(host, 'Завершить игру').click()
   for (const player of [host, replacement]) {
-    await expect(player.getByRole('status')).toHaveText('Соединение закрыто')
-    await expect(button(player, 'Пас')).toBeDisabled()
+    const rows = await expectEnding(player, 'Игра завершена создателем', 'Эта игра не влияет на статистику.')
+    await expect(rows.filter({ hasText: /Победа|Ничья|Поражение/ })).toHaveCount(0)
   }
   expect((await game('join', { game_id })).status()).toBe(400)
   await guestContext.close()
@@ -1053,9 +1251,7 @@ test('партия вдвоём с отдельными сессиями на д
   await button(guest, 'Обновить').click()
   await expect(room(guest, nick)).toBeVisible()
   await capture(guest, 'games-mobile')
-  guest.once('dialog', dialog => dialog.accept())
-  await room(guest, nick).getByText('Завершить').click()
-  await expect(guest.getByRole('alert')).toContainText('только создатель')
+  await expect(room(guest, nick).getByText('Завершить')).toHaveCount(0)
   await room(guest, nick).getByText('Войти').click()
   await expectLobby(host, guest)
   await capture(guest, 'waiting-mobile')
@@ -1161,5 +1357,15 @@ test('партия вдвоём с отдельными сессиями на д
   host.once('dialog', dialog => dialog.accept())
   await room(host, nick).getByText('Завершить').click()
   await expect(room(host, nick)).toHaveCount(0)
+  await host.getByRole('link', { name: nick }).click()
+  const result = host.getByRole('listitem')
+  await expect(result).toHaveCount(1)
+  await expect(result).toContainText(guestNick)
+  await expect(result).toContainText(points + ' : 0')
+  await expect(result).toContainText('Завершена досрочно')
+  await expect(result).toContainText('В статистике не учитывается.')
+  await expect(host.getByText('Сыграно игр').locator('..').locator('dd')).toHaveText('0')
+  await expect(host.getByText('Процент побед').locator('..').locator('dd')).toHaveText('—')
+  await capture(host, 'profile-force-ended')
   expect(errors).toEqual([])
 })

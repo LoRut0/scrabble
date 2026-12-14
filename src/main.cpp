@@ -1,5 +1,6 @@
 #include "api/Cors.hpp"
 #include "api/http_handlers.hpp"
+#include "api/profile.hpp"
 #include "api/websocket.hpp"
 #include "session/GameStorage.hpp"
 #include <userver/clients/dns/component.hpp>
@@ -18,6 +19,7 @@ int main(int argc, char *argv[]) {
             .Append<server::handlers::Ping>()
             .Append<services::websocket::WebsocketsHandler>()
             .Append<services::http::GameHandler>()
+            .Append<services::http::ProfileHandler>()
             .Append<services::http::LoginHandler>()
             .Append<services::http::RegistrationHandler>()
             .Append<services::cors::CorsHandler>()

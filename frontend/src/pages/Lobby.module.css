@@ -21,19 +21,10 @@
 .details span { color: var(--muted); gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
 .empty { padding: 56px 0; text-align: center; color: var(--muted); }
 .empty svg { color: #7694d9; }
-.main .note { margin: 20px 0 24px; color: var(--muted); font-size: 14px; }
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0 24px; }
-.stats div { background: #f2f6fd; padding: 14px; border-radius: 12px; }
-.stats dt { font-size: 14px; color: var(--muted); }
-.stats dd { margin: 4px 0 0; font-size: 22px; font-weight: 800; }
-.history { display: grid; gap: 10px; list-style: none; padding: 0; margin-bottom: 18px; }
 
 @media (max-width: 620px) {
   .create { width: 100%; gap: 8px; }
   .create button { flex: 1 1 100%; padding-inline: 10px; }
   .details { flex-basis: 100%; }
   .actions { justify-content: space-between; width: 100%; }
-  .stats { grid-template-columns: 1fr 1fr; }
-  .stats div { padding: 10px; }
-  .stats dt { font-size: 13px; }
 }

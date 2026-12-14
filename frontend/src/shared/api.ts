@@ -21,6 +21,33 @@ const roomList = z.union([
 export type Room = z.infer<typeof room>
 export type Session = { token: string; nick: string }
 
+const count = z.int().nonnegative()
+export const outcomeSchema = z.enum(['win', 'draw', 'loss', 'force_ended'])
+export const endReasonSchema = z.enum(['passes', 'empty_bag', 'last_player', 'force_ended'])
+const completedGame = z.object({
+  game_id: z.int().positive(),
+  finished_at: z.iso.datetime(),
+  score: count,
+  place: z.int().min(1).max(6).nullable(),
+  outcome: outcomeSchema,
+  reason: endReasonSchema.optional(),
+  surrendered: z.boolean().optional(),
+  opponents: z.array(z.object({ nick: z.string().min(1), score: count, surrendered: z.boolean().optional() })).max(5),
+}).refine(game => (game.place === null) === (game.outcome === 'force_ended')
+  && (game.reason === 'force_ended') === (game.outcome === 'force_ended'))
+const playerProfile = z.object({
+  user: z.object({ id: z.int().positive(), nick: z.string().min(1), created_at: z.iso.datetime() }),
+  statistics: z.object({
+    games_played: count, wins: count, draws: count, losses: count,
+    win_rate: z.number().min(0).max(100),
+    average_score: z.number().nonnegative(), best_score: count, total_points: count,
+  }).refine(stats => stats.wins + stats.draws + stats.losses === stats.games_played),
+  recent_games: z.array(completedGame).max(10),
+  has_more: z.boolean(),
+}).refine(data => !data.has_more || data.recent_games.length === 10)
+export type PlayerProfile = z.infer<typeof playerProfile>
+export type CompletedGame = z.infer<typeof completedGame>
+
 export const MAX_PROFILES = 10
 export const PROFILE_NAME_LIMIT = 40
 const profileId = z.int().nonnegative()
@@ -48,6 +75,7 @@ const messages: Record<string, string> = {
   UserNotExists: 'Неверный логин или пароль.',
   PasswdIncorrect: 'Неверный логин или пароль.',
   'invalid token from user': 'Сессия истекла. Выйдите из аккаунта и войдите снова.',
+  'Invalid history cursor': 'История игр изменилась. Обновите страницу.',
   'User is not host': 'Начать или завершить игру может только создатель комнаты.',
   'Game is no longer available': 'Комната уже закрыта. Обновите список игр.',
   'Game is full': 'Все места в этой игре заняты.',
@@ -67,6 +95,8 @@ const messages: Record<string, string> = {
   'Profile name already exists': 'У вас уже есть профиль с таким названием.',
   'Not your move': 'Сейчас ход соперника.',
   'Game has not started': 'Игра ещё не началась.',
+  'Already surrendered': 'Вы уже сдались. Можно продолжить наблюдать за игрой.',
+  'Could not save result': 'Не удалось сохранить результат. Повторите действие.',
   'Tiles are not in line': 'Поставьте фишки в один ряд по горизонтали или вертикали.',
   'Tiles have gaps': 'Заполните промежутки между фишками.',
   'First word must cover the center': 'Поставьте хотя бы одну фишку первого слова в центр поля. Центральные клетки отмечены пунктиром.',
@@ -93,26 +123,37 @@ export function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Произошла ошибка.'
 }
 
-async function post(path: string, body: object, signal?: AbortSignal) {
+async function postResponse(path: string, body: object, signal?: AbortSignal) {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal,
   })
-  const text = await response.text()
   if (!response.ok) {
+    const text = await response.text()
     throw new Error(response.status >= 500 || !text
       ? 'Ошибка сервера. Повторите попытку позже.'
       : messageFor(text))
   }
-  return text
+  return response
+}
+
+async function post(path: string, body: object, signal?: AbortSignal) {
+  return (await postResponse(path, body, signal)).text()
 }
 
 export async function signIn(login: string, passwd: string, email?: string): Promise<Session> {
   if (email !== undefined) await post('/reg', { nick: login, email, passwd })
-  const token = await post('/login', { login, passwd })
-  return { token: z.string().min(1).parse(token), nick: login }
+  const response = await postResponse('/login', { login, passwd })
+  const token = z.string().min(1).parse(await response.text())
+  const nick = response.headers.get('X-User-Nick') || (login.includes('@') ? 'Игрок' : login)
+  return { token, nick }
+}
+
+export async function getPlayerProfile(token: string, beforeGameId?: number, signal?: AbortSignal) {
+  const data = await post('/api/profile', { token, before_game_id: beforeGameId }, signal)
+  return playerProfile.parse(JSON.parse(data))
 }
 
 export async function listRooms(token: string, signal: AbortSignal) {

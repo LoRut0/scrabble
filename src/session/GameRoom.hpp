@@ -16,21 +16,24 @@ struct RoomPlayer {
     std::string nick;
 };
 
+struct GameResult {
+    std::string reason;
+    std::vector<PlayerResult> players;
+};
+
 class GameRoom {
   public:
-    GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game);
+    using OnClose = std::function<void(const GameState &, const GameResult &)>;
+    GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game,
+             OnClose on_close);
 
     u_int64_t game_id() const;
-    // These settings are fixed for the lifetime of a room.
-    int width() const { return game_.width(); }
-    int height() const { return game_.height(); }
+    // The lobby can read this metadata without locking or touching turn state.
+    int width() const { return width_; }
+    int height() const { return height_; }
     int player_count() const { return game_.get_players_max(); }
-    int hand_size() const {
-        return static_cast<int>(game_.get_game_state().TILES_MAX_IN_HAND);
-    }
-    int joker_scoring() const {
-        return static_cast<int>(game_.get_game_state().joker_scoring);
-    }
+    int hand_size() const { return hand_size_; }
+    int joker_scoring() const { return joker_scoring_; }
 
     // Only the first join by a new player needs a database record.
     bool join(const RoomPlayer &player, const std::function<void()> &record_join);
@@ -47,6 +50,11 @@ class GameRoom {
   private:
     const u_int64_t game_id_;
     ScrabbleGame game_;
+    const int width_{game_.width()};
+    const int height_{game_.height()};
+    const int hand_size_{static_cast<int>(game_.get_game_state().TILES_MAX_IN_HAND)};
+    const int joker_scoring_{static_cast<int>(game_.get_game_state().joker_scoring)};
+    const OnClose on_close_;
     bool ongoing_{false};
     bool open_{true};
     std::vector<RoomPlayer> players_; // Host first, including offline players.
@@ -56,11 +64,13 @@ class GameRoom {
     bool is_host(int user_id) const { return players_.front().id == user_id; }
     bool has_player(int user_id) const;
 
-    enum class PlayerAction { place, change, pass, submit, end, state };
+    enum class PlayerAction { place, change, pass, submit, surrender, end, state };
     PlayerAction from_string(const std::string &str);
 
     void action_place_(const userver::formats::json::Value &json_msg,
                        PlayerSession &session);
+    void finish_(EndReason reason);
+    userver::formats::json::Value result_json_(const GameResult &result) const;
 
     userver::formats::json::Value public_state_();
     userver::formats::json::Value private_state_(int user_id);

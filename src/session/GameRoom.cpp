@@ -2,12 +2,31 @@
 #include "api/field_json.hpp"
 #include "utils/utils.hpp"
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/logging/log.hpp>
 
 namespace ScrabbleGame {
 using namespace userver;
+
+namespace {
+
+std::string ReasonName(EndReason reason) {
+    switch (reason) {
+    case EndReason::Passes:
+        return "passes";
+    case EndReason::EmptyBag:
+        return "empty_bag";
+    case EndReason::LastPlayer:
+        return "last_player";
+    case EndReason::ForceEnded:
+        return "force_ended";
+    }
+    throw std::logic_error("Unknown game ending");
+}
+
+} // namespace
 
 GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
     if (str == "place") {
@@ -18,6 +37,8 @@ GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
         return PlayerAction::pass;
     } else if (str == "submit") {
         return PlayerAction::submit;
+    } else if (str == "surrender") {
+        return PlayerAction::surrender;
     } else if (str == "end") {
         return PlayerAction::end;
     } else if (str == "state") {
@@ -26,8 +47,10 @@ GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
     return PlayerAction::state;
 }
 
-GameRoom::GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game)
-    : game_id_{game_id}, game_(std::move(game)), players_{host} {}
+GameRoom::GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game,
+                   OnClose on_close)
+    : game_id_{game_id}, game_(std::move(game)), on_close_(std::move(on_close)),
+      players_{host} {}
 
 u_int64_t GameRoom::game_id() const { return game_id_; }
 
@@ -72,13 +95,53 @@ GameRoom::StartResult GameRoom::start(int user_id) {
 
 bool GameRoom::close_if_host(int user_id) {
     std::unique_lock lock(mutex_);
-    if (!is_host(user_id))
+    if (!open_ || !is_host(user_id))
         return false;
-    open_ = false;
-    for (auto &[id, session] : sessions_)
-        session->Close();
-    sessions_.clear();
+    finish_(EndReason::ForceEnded);
     return true;
+}
+
+formats::json::Value GameRoom::result_json_(const GameResult &result) const {
+    const auto &state = game_.get_game_state();
+    formats::json::ValueBuilder summary;
+    summary["reason"] = result.reason;
+    summary["players"].Resize(result.players.size());
+    for (size_t i = 0; i < result.players.size(); ++i) {
+        const auto &rank = result.players[i];
+        auto player = summary["players"][i];
+        player["id"] = players_[i].id;
+        player["nick"] = players_[i].nick;
+        player["score"] = state.playersState[i].score;
+        player["surrendered"] = state.playersState[i].surrendered;
+        player["outcome"] = rank.outcome;
+        if (rank.place)
+            player["place"] = rank.place;
+        else
+            player["place"] = nullptr;
+    }
+    return summary.ExtractValue();
+}
+
+void GameRoom::finish_(EndReason reason) {
+    const auto &state = game_.get_game_state();
+    const GameResult result{ReasonName(reason), state.Results(reason)};
+    // Both HTTP and WS finish under the room lock. Publish the exact same
+    // rankings to all seats only after the history transaction commits.
+    const auto summary = result_json_(result);
+    on_close_(state, result);
+    open_ = false;
+    for (auto &[id, session] : sessions_) {
+        if (ongoing_) {
+            formats::json::ValueBuilder frame;
+            frame["ongoing"] = false;
+            frame["result"] = summary;
+            frame["private"]["user_id"] = id;
+            session->Close(formats::json::ToStableString(frame.ExtractValue()));
+        } else {
+            session->Close();
+        }
+    }
+    sessions_.clear();
 }
 
 std::shared_ptr<PlayerSession> GameRoom::connect(int user_id) {
@@ -133,7 +196,7 @@ void GameRoom::receive_message(const std::shared_ptr<PlayerSession> &session,
     }
     // A disconnected player's turn still belongs to that player. Even an
     // exchange would advance the turn and discard their private draft.
-    if (game_.whose_move_id() != user_id) {
+    if (action != PlayerAction::surrender && game_.whose_move_id() != user_id) {
         session->send_raw_message(R"({"error":"Not your move"})");
         return;
     }
@@ -142,19 +205,45 @@ void GameRoom::receive_message(const std::shared_ptr<PlayerSession> &session,
         action_place_(json_msg, *session);
         return;
     }
-    if (action == PlayerAction::change) {
+    // A failed archive must leave the turn retryable, including the draft,
+    // rack and random draw. No snapshots are needed for placement previews.
+    const auto &state = game_.get_game_state();
+    std::optional<GameState> before;
+    if (action == PlayerAction::surrender) {
+        before.emplace(state);
+        if (!game_.Surrender(user_id)) {
+            session->send_raw_message(R"({"error":"Already surrendered"})");
+            return;
+        }
+    } else if (action == PlayerAction::change) {
         auto letters = json_msg["tiles"].As<std::string>();
         if (!game_.Change(user_id, utf8str_to_utf32vec_(letters))) {
             session->send_raw_message(R"({"error":"Invalid tiles"})");
             return;
         }
     } else if (action == PlayerAction::submit) {
+        if (state.new_tiles.size() >= state.bag.size())
+            before.emplace(state);
         if (game_.SubmitWord() == -1) {
             session->send_raw_message(R"({"error":"Invalid placement"})");
             return;
         }
     } else if (action == PlayerAction::pass) {
+        if (state.playersState[state.current_player].passes > 0)
+            before.emplace(state);
         game_.Pass();
+    }
+    if (state.end_reason) {
+        try {
+            finish_(*state.end_reason);
+        } catch (const std::exception &error) {
+            LOG_ERROR() << "Cannot finish game " << game_id_ << ": " << error.what();
+            if (!open_ || !before)
+                throw;
+            game_.RestoreState(std::move(*before));
+            session->send_raw_message(R"({"error":"Could not save result"})");
+        }
+        return;
     }
     send_new_states();
 }
@@ -196,6 +285,8 @@ formats::json::Value GameRoom::public_state_() {
         json_vb["players"][i]["id"] = player.id;
         json_vb["players"][i]["nick"] = player.nick;
         json_vb["players"][i]["score"] = state.playersState[i].score;
+        json_vb["players"][i]["surrendered"] = state.playersState[i].surrendered;
+        json_vb["players"][i]["passes"] = state.playersState[i].passes;
         json_vb["players"][i]["connected"] = sessions_.contains(player.id);
     }
     LOG_TRACE() << "public_state_: after players";
@@ -228,6 +319,7 @@ formats::json::Value GameRoom::public_state_() {
 
 formats::json::Value GameRoom::private_state_(int user_id) {
     formats::json::ValueBuilder json_vb;
+    json_vb["user_id"] = user_id;
     LOG_TRACE() << "private_state_: before get_player_hand";
     const std::vector<char32_t> hand = game_.get_player_hand(user_id);
     LOG_TRACE() << "private_state_: after get_player_hand, hand.size()="

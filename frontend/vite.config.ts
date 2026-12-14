@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '^/(reg|login|game|ping)(\\?|$)': { target },
+      '^/(reg|login|game|ping|api/profile)(\\?|$)': { target },
       '^/ws(\\?|$)': { target, ws: true },
     },
   },

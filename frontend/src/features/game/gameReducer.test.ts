@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SIZE, JokerScoring, MAX_SIZE, fieldSchema, openingCells, tileInfo } from '../../shared/field'
 import { canSubmit, editCell, gameReducer, initialState, moveTile, placement, type GameState } from './gameReducer'
-import { myTurn, parseFrame, type Snapshot } from './protocol'
+import { myPlayer, myTurn, parseFrame, type Snapshot } from './protocol'
 
 function snapshot(score?: number, width = DEFAULT_SIZE, height = DEFAULT_SIZE): Snapshot {
   return {
@@ -118,6 +118,77 @@ describe('game protocol', () => {
     const frame = snapshot(0)
     frame.public.letters[2].pop()
     expect(() => parseFrame(JSON.stringify(frame))).toThrow()
+  })
+})
+
+describe('surrender and game endings', () => {
+  function threePlayers() {
+    const frame = snapshot()
+    frame.private.user_id = 5
+    frame.public.player_count = 3
+    frame.public.players.push({ id: 8, nick: 'Carl', score: 0, passes: 1 })
+    return frame
+  }
+
+  it('switches an off-turn player to spectator mode and restores it on reconnect', () => {
+    const state = receive(initialState, threePlayers())
+    const waiting = gameReducer(state, { type: 'send', command: { action: 'surrender' } })
+    const frame = threePlayers()
+    frame.public.players[0].surrendered = true
+    const reply = parseFrame(JSON.stringify(frame))
+    expect(reply).toEqual(frame)
+    const spectator = gameReducer(waiting, { type: 'receive', frame: reply, settled: true })
+    expect(spectator.submitting).toBeNull()
+    expect(spectator.history.at(-1)).toBe('Вы сдались.')
+    expect(receive(spectator, frame).history).toBe(spectator.history)
+    const resumed = receive(gameReducer(spectator, { type: 'reconnecting' }), frame)
+    expect(myPlayer(resumed.snapshot)?.surrendered).toBe(true)
+    expect(myTurn(resumed.snapshot)).toBe(false)
+    expect(moveTile(resumed, 0, { x: 7, y: 7 })).toBeNull()
+  })
+
+  it('preserves the current player’s draft when another participant surrenders', () => {
+    const frame = threePlayers()
+    frame.public.current_player = 0
+    frame.private.pending_score = 3
+    const draft = put(receive(initialState, frame), 0, 7, 7)
+    const next = structuredClone(frame)
+    next.public.players[2].surrendered = true
+    const state = receive(draft, next)
+    expect(state.history.at(-1)).toBe('Carl сдался.')
+    expect(state.draft).toEqual(draft.draft)
+    expect(canSubmit(state)).toBe(true)
+  })
+
+  it('discards the draft and keeps the final result after the socket closes', () => {
+    const draft = put(receive(initialState, snapshot(-1)), 0, 7, 7)
+    const result = {
+      reason: 'last_player',
+      players: [
+        { id: 5, nick: 'Alice', score: 20, surrendered: true, place: 2, outcome: 'loss' },
+        { id: 6, nick: 'Bob', score: 5, surrendered: false, place: 1, outcome: 'win' },
+      ],
+    }
+    const frame = parseFrame(JSON.stringify({ ongoing: false, private: { user_id: 5 }, result }))
+    const done = gameReducer(draft, { type: 'receive', frame, settled: false })
+    expect(done).toMatchObject({ status: 'finished', final: { result }, snapshot: null, draft: [] })
+    expect(canSubmit(done)).toBe(false)
+    expect(gameReducer(done, { type: 'closed' })).toBe(done)
+    expect(() => parseFrame(JSON.stringify({ ongoing: false, result }))).toThrow()
+    expect(() => parseFrame(JSON.stringify({ ongoing: false, private: { user_id: 9 }, result }))).toThrow()
+    result.reason = 'force_ended'
+    expect(() => parseFrame(JSON.stringify({ ongoing: false, private: { user_id: 5 }, result }))).toThrow()
+  })
+
+  it('lets the player retry a final word if archiving it failed', () => {
+    const ready = receive(put(receive(initialState, snapshot(-1)), 0, 7, 7), snapshot(3))
+    const sending = gameReducer(ready, { type: 'send', command: { action: 'submit' } })
+    const retry = gameReducer(sending, {
+      type: 'receive', replyTo: 'submit', frame: { error: 'Could not save result' }, settled: true,
+    })
+    expect(retry.draft).toEqual(ready.draft)
+    expect(retry.error).toContain('Не удалось сохранить результат')
+    expect(canSubmit(retry)).toBe(true)
   })
 })
 

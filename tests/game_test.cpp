@@ -8,6 +8,7 @@
 namespace {
 
 using Game = ScrabbleGame::ScrabbleGame;
+using ScrabbleGame::EndReason;
 using ScrabbleGame::JokerScoring;
 using ScrabbleGame::Prices;
 using Coordinates = std::vector<std::vector<int>>;
@@ -17,14 +18,26 @@ void Expect(bool condition, const char *message) {
         throw std::runtime_error(message);
 }
 
+// Give the first seat an exact rack and leave a supply of known refill tiles.
+Game WithHand(const std::u32string &hand, Prices prices,
+              std::function<bool(const std::u32string &)> checker,
+              JokerScoring mode = JokerScoring::Letter) {
+    Game game(std::move(checker),
+              {std::move(prices), static_cast<int>(hand.size()), mode});
+    game.set_players({1, 2});
+    auto state = game.get_game_state();
+    state.playersState[0].hand.assign(hand.begin(), hand.end());
+    std::ranges::fill(state.bag, U'А');
+    game.RestoreState(std::move(state));
+    return game;
+}
+
 void TestBonusesAndCrossings() {
     const Prices prices{{1, 0}, {2, 4}, {3, 2}, {4, 3}};
-    // Deal the whole standard bag to the first player to make the rack fixed.
-    Game game([](const std::u32string &word) {
+    auto game = WithHand(U"ФОТООАТНД", prices, [](const std::u32string &word) {
         return word == U"ФОТО" || word == U"АТ" || word == U"ТА" ||
                word == U"ОН" || word == U"ТО" || word == U"ДОН" || word == U"ОД";
-    }, {prices, 131});
-    game.set_players({1, 2});
+    });
     const auto &state = game.get_game_state();
     Expect(game.TryPlaceTiles({{3, 0}, {0, 0}, {2, 0}, {1, 0}},
                               {U'О', U'Ф', U'Т', U'О'}).empty(),
@@ -57,12 +70,14 @@ void TestBonusesAndCrossings() {
            "scores accumulate without mutating the layout");
 }
 
-Game UniformGame(Prices prices, int rack = 7) {
+Game UniformGame(Prices prices, int rack = 7, std::vector<int64_t> ids = {1, 2}) {
     auto tiles = defaultTiles;
     tiles.fill(U'А');
     Game game([](const std::u32string &) { return true; },
-              {std::move(prices), rack}, 128, 0, tiles);
-    game.set_players({1, 2});
+              {.prices = std::move(prices), .hand_size = rack,
+               .player_count = static_cast<int>(ids.size())},
+              128, 0, tiles);
+    game.set_players(std::move(ids));
     return game;
 }
 
@@ -113,6 +128,89 @@ void TestHandRefill() {
                               {letter(second[0]), letter(second[1])}).empty() &&
                game.SubmitWord() >= 0 && second.size() == 64 && state.bag.empty(),
            "take only the last available tile when refilling");
+    Expect(state.end_reason == EndReason::EmptyBag && state.playersState[1].score > 0,
+           "the final word counts before the last draw ends play");
+    const auto results = state.Results(*state.end_reason);
+    Expect(results[0].outcome == "loss" && results[0].place == 2 &&
+               results[1].outcome == "win" && results[1].place == 1,
+           "rank all players after the last draw");
+}
+
+void TestPassEnd() {
+    auto game = UniformGame(Prices(3, {0}));
+    const auto &state = game.get_game_state();
+    const auto &players = state.playersState;
+    game.Pass();
+    game.Pass();
+    game.Pass();
+    Expect(!state.end_reason && players[0].passes == 2 && players[1].passes == 1,
+           "wait for every player's second pass");
+    Expect(!game.Change(2, {}) && !game.Change(2, {U'Б'}) &&
+               game.SubmitWord() == -1 && players[0].passes == 2,
+           "invalid moves cannot break the pass streak");
+    Expect(game.Change(2, {U'А'}) && players[0].passes == 0 && players[1].passes == 0,
+           "a successful exchange resets all passes");
+    game.Pass();
+    game.Pass();
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}).empty() &&
+               players[0].passes == 1 && players[1].passes == 1,
+           "previewing a word preserves all passes");
+    Expect(game.SubmitWord() == 2 && players[0].passes == 0 && players[1].passes == 0,
+           "a submitted word resets all passes");
+    const auto forced = state.Results(EndReason::ForceEnded);
+    Expect(forced.size() == 2 && std::ranges::all_of(forced, [](const auto &result) {
+               return result.place == 0 && result.outcome == "force_ended";
+           }), "a host closure gives no ranking regardless of the current scores");
+
+    for (int i = 0; i < 3; ++i)
+        game.Pass();
+    Expect(!state.end_reason && game.whose_move_id() == 1,
+           "a new streak also requires two full rounds");
+    game.Pass();
+    Expect(state.end_reason == EndReason::Passes &&
+               state.Results(*state.end_reason)[0].outcome == "win",
+           "the highest score wins after two rounds of passes");
+    game.Pass();
+    Expect(!game.TryPlaceTiles({{2, 0}}, {U'А'}).empty() &&
+               !game.Change(1, {U'А'}) && !game.Surrender(1) &&
+               game.SubmitWord() == -1 && players[0].passes == 2 &&
+               players[1].passes == 2 && state.end_reason == EndReason::Passes,
+           "finished games reject all further play");
+}
+
+void TestSurrender() {
+    auto game = UniformGame(Prices(3, {0}), 7, {11, 12, 13, 14});
+    const auto &state = game.get_game_state();
+    Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}).empty() &&
+               game.Surrender(12) && state.playersState[1].surrendered &&
+               game.whose_move_id() == 11 && game.get_pending_score() == 2,
+           "an off-turn surrender preserves the current player's draft");
+    Expect(!game.Surrender(12) && !game.Surrender(99) && !game.Change(12, {U'А'}),
+           "only active players can surrender or exchange");
+    Expect(game.SubmitWord() == 2 && game.whose_move_id() == 13,
+           "skip surrendered seats after a word");
+    Expect(game.TryPlaceTiles({{2, 0}}, {U'А'}).empty() &&
+               game.Surrender(13) && game.whose_move_id() == 14 &&
+               game.get_pending_score() == -1 && !state.board_letters[2][0],
+           "surrendering on turn discards the draft and advances");
+    Expect(game.Surrender(11) && state.end_reason == EndReason::LastPlayer,
+           "the last active player wins immediately");
+    const auto results = state.Results(*state.end_reason);
+    Expect(results[3].outcome == "win" && results[3].place == 1 &&
+               results[0].outcome == "loss" && results[0].place == 2 &&
+               results[1].outcome == "loss" && results[2].outcome == "loss",
+           "surrendering forfeits even the highest score");
+
+    auto tied = UniformGame(Prices(2, {0}), 7, {1, 2, 3});
+    for (int i = 0; i < 5; ++i)
+        tied.Pass();
+    const auto &tie = tied.get_game_state();
+    Expect(!tie.end_reason && tied.Surrender(3) && tie.end_reason == EndReason::Passes,
+           "only the remaining players need to have passed twice");
+    const auto draw = tie.Results(*tie.end_reason);
+    Expect(draw[0].outcome == "draw" && draw[1].outcome == "draw" &&
+               draw[2].outcome == "loss" && draw[2].place == 3,
+           "tied leaders draw without including surrendered players");
 }
 
 void TestOpeningWord() {
@@ -232,10 +330,8 @@ void TestHandValidation() {
                state.bag == bag && game.whose_move_id() == 1,
            "failed placements and exchanges leave the hand and bag intact");
 
-    // Deal all 128 letters without jokers, including exactly one Ф.
-    Game full([](const std::u32string &) { return true; },
-              {Prices(3, {0}), 128}, 128, 0);
-    full.set_players({1, 2});
+    auto full = WithHand(U"ФА", Prices(3, {0}),
+                         [](const std::u32string &) { return true; });
     Expect(full.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ф', U'Ф'}) ==
                "Tiles not in hand",
            "one tile cannot supply two copies of a letter");
@@ -248,10 +344,8 @@ void TestHandValidation() {
 }
 
 void TestJokerMatching() {
-    // One Ф and one joker. Deal the entire bag to make the hand deterministic.
-    Game game([](const std::u32string &) { return true; },
-              {Prices{{0}, {2}, {0}}, 129}, 129, 1);
-    game.set_players({1, 2});
+    auto game = WithHand(U"ФА*", Prices{{0}, {2}, {0}},
+                         [](const std::u32string &) { return true; });
     const auto &state = game.get_game_state();
     const auto before = state.playersState[0].hand;
     Expect(!game.Change(1, {U'Ф', U'Ф'}), "exchanges require exact tiles");
@@ -277,16 +371,16 @@ void TestJokerMatching() {
                state.board_letters[1][0]->joker,
            "commit the same joker assignment as the preview");
     const auto &after = state.playersState[0].hand;
-    Expect(after.size() == 127 && std::ranges::count(after, U'*') == 0 &&
+    Expect(after.size() == before.size() && std::ranges::count(after, U'*') == 0 &&
                std::ranges::count(after, U'Ф') == 0,
            "remove the physical joker and the exact tile");
 }
 
 void TestJokerScoring(JokerScoring mode, int opening, int crossing, int blanks_score) {
-    Game game([](const std::u32string &word) {
-        return word == U"КОТ" || word == U"ОН";
-    }, {Prices{{0, 0}, {3, 0}, {0, 0}}, 131, mode});
-    game.set_players({1, 2});
+    auto game = WithHand(U"КОТН***", Prices{{0, 0}, {3, 0}, {0, 0}},
+                         [](const std::u32string &word) {
+                             return word == U"КОТ" || word == U"ОН";
+                         }, mode);
     const auto &state = game.get_game_state();
     const auto &hand = state.playersState[0].hand;
     const auto available = std::ranges::count(hand, U'О');
@@ -305,13 +399,17 @@ void TestJokerScoring(JokerScoring mode, int opening, int crossing, int blanks_s
                state.playersState[0].score == opening + crossing,
            "a crossing reuses the joker's value without reusing the word bonus");
 
-    Game blanks([](const std::u32string &word) { return word == U"ЁЖ"; },
-                {Prices{{2}, {0}}, 2, mode}, 2, 2);
-    blanks.set_players({1, 2});
+    auto blanks = WithHand(U"**", Prices{{2}, {0}},
+                           [](const std::u32string &word) { return word == U"ЁЖ"; },
+                           mode);
+    blanks.Pass();
+    blanks.Pass();
     Expect(blanks.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ё', U'Ж'}).empty() &&
                blanks.get_pending_score() == blanks_score &&
-               blanks.SubmitWord() == blanks_score && blanks.whose_move_id() == 2,
-           "an all-joker word scores triple Ё plus Ж or zero and ends the turn");
+               blanks.SubmitWord() == blanks_score && blanks.whose_move_id() == 2 &&
+               blanks.get_game_state().playersState[0].passes == 0 &&
+               blanks.get_game_state().playersState[1].passes == 0,
+           "submitting an all-joker word resets all passes even at zero points");
 }
 
 void TestInvalidMoves() {
@@ -371,6 +469,8 @@ int main() try {
     TestBonusesAndCrossings();
     TestPlayerCount();
     TestHandRefill();
+    TestPassEnd();
+    TestSurrender();
     TestOpeningWord();
     TestVerticalEdge();
     TestConnectedPlacement();

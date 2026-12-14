@@ -18,7 +18,8 @@
 .list { display: grid; gap: 8px; margin: 14px 0; }
 .player, .count { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px; }
 .player { background: #f3f6fc; border-radius: 10px; padding: 10px 12px; font-weight: 700; }
-.player span { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
+.player div { min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
+.player small { display: block; margin-top: 2px; color: var(--muted); font-weight: 600; }
 .player[aria-current=true] { background: #e5f7ef; color: var(--green); }
 .player[aria-current=true]::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #22a273; }
 .player strong { font-size: 20px; }
@@ -26,6 +27,16 @@
 .count strong { font-size: 17px; color: var(--ink); }
 .controls .count { margin-bottom: 6px; }
 .controls button { padding-inline: 8px; }
+.spectator, .finishActions { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
+.finishActions {
+  display: flex;
+  justify-content: space-evenly;
+  border-top: 1px solid var(--line);
+  margin-bottom: -6px;
+}
+.finishActions:empty { display: none; }
+.finishActions button { padding-inline: 4px; min-height: 44px; font-size: 13px; font-weight: 700; }
+.finishActions button:hover:enabled { text-decoration: underline; }
 
 @media (max-width: 960px) {
   .history, .players, .controls { padding: 12px 14px; }

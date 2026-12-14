@@ -109,4 +109,29 @@ CREATE TABLE IF NOT EXISTS game_results (
 CREATE INDEX IF NOT EXISTS idx_results_user
     ON game_results(user_id);
 
+-- Номер партии совпадает с номером комнаты. Архив сохраняется после
+-- удаления комнаты, поэтому здесь нет внешнего ключа на games.
+CREATE TABLE IF NOT EXISTS completed_games (
+    game_id      INTEGER PRIMARY KEY,
+    finished_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    player_count INTEGER NOT NULL CHECK (player_count BETWEEN 2 AND 6),
+    board_width  INTEGER NOT NULL CHECK (board_width BETWEEN 1 AND 64),
+    board_height INTEGER NOT NULL CHECK (board_height BETWEEN 1 AND 64),
+    reason       TEXT CHECK (reason IN ('passes', 'empty_bag', 'last_player', 'force_ended'))
+);
+
+CREATE TABLE IF NOT EXISTS completed_game_players (
+    game_id INTEGER NOT NULL REFERENCES completed_games(game_id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    score   INTEGER NOT NULL CHECK (score >= 0),
+    place   INTEGER CHECK (place BETWEEN 1 AND 6),
+    outcome TEXT NOT NULL CHECK (outcome IN ('win', 'draw', 'loss', 'force_ended')),
+    surrendered INTEGER NOT NULL DEFAULT 0 CHECK (surrendered IN (0, 1)),
+    CHECK ((place IS NULL) = (outcome = 'force_ended')),
+    PRIMARY KEY (game_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_completed_game_players_user
+    ON completed_game_players(user_id, game_id);
+
 COMMIT;
