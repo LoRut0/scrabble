@@ -21,13 +21,14 @@ type Props = {
 
 type Profile = ProfileList['profiles'][number]
 
-function ProfileEditor({ initial, isNew, token, busy, error, onSave, onCancel }: {
+function ProfileEditor({ initial, isNew, token, busy, error, onSave, onSavingChange, onCancel }: {
   initial: Profile
   isNew: boolean
   token: string
   busy: boolean
   error: string
   onSave: (request: ProfileAction) => void
+  onSavingChange: (saving: boolean) => void
   onCancel: () => void
 }) {
   const [name, setName] = useState(isNew ? '' : initial.name)
@@ -43,7 +44,7 @@ function ProfileEditor({ initial, isNew, token, busy, error, onSave, onCancel }:
       </label>
       {name && !valid && <p role="alert" className={ui.error}>{messageFor('Invalid profile name')}</p>}
       {isNew && <p className={styles.hint}>За основу взяты настройки профиля «{initial.name}».</p>}
-      <FieldEditor initial={initial} token={token} busy={busy}>
+      <FieldEditor initial={initial} token={token} busy={busy} onSavingChange={onSavingChange}>
         {(rules, changes) => (
           <>
             {error && <p role="alert" className={ui.error}>{error}</p>}
@@ -142,7 +143,7 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
         ) : <p role="status">Загрузка настроек…</p>
       ) : editor ? (
         <ProfileEditor initial={selected} isNew={editor === 'new'} token={token} busy={busy}
-          error={profileError} onSave={update} onCancel={() => showEditor(null)} />
+          error={profileError} onSave={update} onSavingChange={setSaving} onCancel={() => showEditor(null)} />
       ) : (
         <>
           <div className={styles.profile}>
@@ -169,8 +170,8 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
           </div>
           {creating ? (
             <>
-              <p className={styles.hint}>Изменения применятся только к этой партии.</p>
-              <FieldEditor key={selected.profile_id} initial={selected} token={token} busy={busy}>
+              <p className={styles.hint}>Настройте поле и правила для одной партии. Выбранный профиль сохранится без изменений.</p>
+              <FieldEditor key={selected.profile_id} initial={selected} token={token} busy={busy} onSavingChange={setSaving}>
                 {(rules, changes) => (
                   <>
                     {error && <p role="alert" className={ui.error}>{error}</p>}

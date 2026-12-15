@@ -8,12 +8,14 @@ import {
 import { FieldGrid } from '../../shared/FieldGrid'
 import fieldStyles from '../../shared/field.module.css'
 import ui from '../../shared/ui.module.css'
+import { BoardTemplates } from './BoardTemplates'
 import styles from './FieldEditor.module.css'
 
 type Props = {
   token: string
   initial: GameRules
   busy: boolean
+  onSavingChange: (saving: boolean) => void
   children: (rules: GameRules | null, changes: Partial<GameRules> | null) => ReactNode
 }
 
@@ -21,7 +23,7 @@ function validLength(value: number) {
   return Number.isInteger(value) && value >= 1 && value <= MAX_SIZE
 }
 
-export function FieldEditor({ token, initial, busy, children }: Props) {
+export function FieldEditor({ token, initial, busy, onSavingChange, children }: Props) {
   const [widthInput, setWidth] = useState(String(initial.width))
   const [heightInput, setHeight] = useState(String(initial.height))
   const [playerCount, setPlayerCount] = useState(initial.player_count)
@@ -29,7 +31,7 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
   const [jokerScoring, setJokerScoring] = useState(initial.joker_scoring)
   const [brush, setBrush] = useState(1)
   const [edits, setEdits] = useState<Record<string, number>>({})
-  const [useInitial, setUseInitial] = useState(true)
+  const [base, setBase] = useState<Field | null>(initial)
   const [defaults, setDefaults] = useState<Field | null>(null)
   const [revision, setRevision] = useState(0)
   const [loadError, setLoadError] = useState('')
@@ -41,7 +43,7 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
   const valid = validLength(width) && validLength(height)
 
   // Standard bonuses keep their coordinates, so a larger template can be cropped.
-  const template = useInitial && width <= initial.width && height <= initial.height ? initial : defaults
+  const template = base && width <= base.width && height <= base.height ? base : defaults
   const needsTemplate = valid && (!template || width > template.width || height > template.height)
 
   useEffect(() => {
@@ -59,8 +61,8 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
     return () => controller.abort()
   }, [token, width, height, needsTemplate, revision])
 
-  // Preserve profile cells and user edits across intermediate sizes while typing.
-  const saved = useInitial ? initial.prices : []
+  // Keep the chosen board and edits across intermediate sizes while typing.
+  const saved = base?.prices ?? []
   const prices = valid && template && !needsTemplate
     ? template.prices.slice(0, width).map((column, x) =>
         column.slice(0, height).map((code, y) => edits[x + ',' + y] ?? saved[x]?.[y] ?? code))
@@ -72,6 +74,14 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
 
   return (
     <>
+      <BoardTemplates token={token} busy={busy} onSavingChange={onSavingChange}
+        field={prices ? { width, height, prices } : null}
+        onApply={field => {
+          setWidth(String(field.width))
+          setHeight(String(field.height))
+          setBase(field)
+          setEdits({})
+        }} />
       <div className={styles.layout}>
         <div className={styles.controls}>
           <div className={styles.size}>
@@ -125,7 +135,7 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
           </div>
           <button type="button" className={styles.reset} disabled={!ready}
             title="Вернуть стандартные бонусы для выбранного размера"
-            onClick={() => { setEdits({}); setUseInitial(false) }}>
+            onClick={() => { setEdits({}); setBase(null) }}>
             <RotateCcw size={15} />Сбросить бонусы
           </button>
         </div>
@@ -136,7 +146,7 @@ export function FieldEditor({ token, initial, busy, children }: Props) {
               <button type="button" className={ui.secondary} onClick={() => setRevision(n => n + 1)}>Повторить</button>
             </div>
           ) : (
-            <FieldGrid label="Редактор поля" prices={prices ?? initial.prices} enabled={ready}
+            <FieldGrid label="Редактор поля" prices={prices ?? base?.prices ?? initial.prices} enabled={ready}
               onCell={(x, y) => setEdits(current => ({ ...current, [x + ',' + y]: brush }))} />
           )}
           {loading && <span role="status" className={styles.loading}>Загрузка поля…</span>}

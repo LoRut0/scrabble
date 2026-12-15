@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   fieldSchema, fitsBag, handSizeSchema, jokerScoringSchema, MAX_HAND_SIZE, MAX_SIZE, MIN_HAND_SIZE,
-  playerCountSchema, rulesSchema, type GameRules,
+  playerCountSchema, rulesSchema, type Field, type GameRules,
 } from './field'
 
 const room = z.object({
@@ -66,6 +66,23 @@ export type ProfileAction =
   | ({ action: 'save-profile'; profile_id?: number; name: string } & Partial<GameRules>)
   | { action: 'favorite-profile' | 'delete-profile'; profile_id: number }
 
+export const MAX_BOARD_TEMPLATES = 20
+export const TEMPLATE_NAME_LIMIT = 40
+const boardTemplate = fieldSchema.safeExtend({ template_id: z.int().positive(), name: z.string().min(1) })
+const boardTemplateList = z.object({
+  templates: z.array(boardTemplate).max(MAX_BOARD_TEMPLATES),
+  saved_template_id: z.int().positive().optional(),
+}).refine(({ templates, saved_template_id }) => {
+  const ids = new Set(templates.map(item => item.template_id))
+  return ids.size === templates.length && (saved_template_id === undefined || ids.has(saved_template_id))
+})
+export type BoardTemplate = z.infer<typeof boardTemplate>
+export type BoardTemplateChange =
+  | { action: 'save-board-template'; template_id?: number; name: string; field: Field }
+  | { action: 'save-board-template'; template_id: number; name: string; field?: never }
+  | { action: 'save-board-template'; template_id: number; name?: never; field: Field }
+  | { action: 'delete-board-template'; template_id: number }
+
 export const gameId = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().positive())
 
 const messages: Record<string, string> = {
@@ -93,6 +110,12 @@ const messages: Record<string, string> = {
   'Default profile is read-only': 'Профиль Default нельзя изменить или удалить.',
   'Conflicting field settings': 'Выберите профиль игры или передайте настройки отдельно.',
   'Profile name already exists': 'У вас уже есть профиль с таким названием.',
+  'Invalid template name': `Укажите название от 1 до ${TEMPLATE_NAME_LIMIT} символов без управляющих знаков.`,
+  'Invalid template id': 'Выберите шаблон поля из списка.',
+  'Empty template update': 'Укажите новое название или выберите поле для обновления шаблона.',
+  'Template not found': 'Шаблон больше недоступен. Закройте и снова откройте список шаблонов.',
+  'Template name already exists': 'У вас уже есть шаблон с таким названием.',
+  'Template limit reached': `Можно сохранить до ${MAX_BOARD_TEMPLATES} шаблонов поля.`,
   'Not your move': 'Сейчас ход соперника.',
   'Game has not started': 'Игра ещё не началась.',
   'Already surrendered': 'Вы уже сдались. Можно продолжить наблюдать за игрой.',
@@ -165,6 +188,24 @@ export async function listRooms(token: string, signal: AbortSignal) {
 export async function getFieldTemplate(token: string, width: number, height: number, signal: AbortSignal) {
   const data = await post('/game', { token, action: 'create-helper-field', width, height }, signal)
   return fieldSchema.refine(field => field.width === width && field.height === height).parse(JSON.parse(data))
+}
+
+export async function boardTemplates(token: string, request: BoardTemplateChange | { action: 'list-board-templates' },
+  signal?: AbortSignal) {
+  // Keep the other tab's name or layout when editing only one part of a template.
+  const body = request.action === 'save-board-template'
+    ? {
+        action: request.action, template_id: request.template_id, name: request.name,
+        ...(request.field && fieldSchema.parse(request.field)),
+      }
+    : request
+  const response = await post('/game', { ...body, token }, signal)
+  const result = boardTemplateList.parse(JSON.parse(response))
+  if (request.action === 'save-board-template' && (result.saved_template_id === undefined ||
+      (request.template_id !== undefined && request.template_id !== result.saved_template_id))) {
+    throw new Error('В ответе сервера отсутствует корректный номер сохранённого шаблона.')
+  }
+  return result
 }
 
 export async function gameProfiles(token: string, request: ProfileAction | { action: 'list-profiles' }, signal?: AbortSignal) {

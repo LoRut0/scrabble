@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS game_profiles (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_game_profiles_favorite
     ON game_profiles(user_id) WHERE is_favorite = 1;
 
+-- Раскладки хранят только размеры и бонусы. Профиль получает копию поля.
+CREATE TABLE IF NOT EXISTS board_templates (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+    field_json TEXT NOT NULL,
+    UNIQUE (user_id, name)
+);
+
 -- Партия хранит собственную копию настроек в памяти сервера.
 CREATE TABLE IF NOT EXISTS games (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

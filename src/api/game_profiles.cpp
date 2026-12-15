@@ -1,9 +1,9 @@
 #include "game_profiles.hpp"
 #include "field_json.hpp"
+#include "settings_name.hpp"
 
 #include <algorithm>
 #include <cctype>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <userver/formats/json/serialize.hpp>
@@ -13,7 +13,6 @@
 #include <userver/storages/sqlite/options.hpp>
 #include <userver/storages/sqlite/result_set.hpp>
 #include <userver/storages/sqlite/transaction.hpp>
-#include <utf8.h>
 #include <utility>
 
 namespace services::http {
@@ -104,34 +103,12 @@ std::string SerializeSettings(const ScrabbleGame::GameSettings &settings) {
 }
 
 std::string ProfileName(const formats::json::Value &body) {
-    if (!body["name"].IsString())
-        Reject("Invalid profile name");
-    const auto input = body["name"].As<std::string>();
-    if (!utf8::is_valid(input.begin(), input.end()))
-        Reject("Invalid profile name");
-    std::u32string chars;
-    utf8::utf8to32(input.begin(), input.end(), std::back_inserter(chars));
-    constexpr auto whitespace =
-        U" \t\n\r\f\v\u00a0\u1680\u2000\u2001\u2002\u2003"
-        U"\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
-        U"\u2028\u2029\u202f\u205f\u3000\ufeff";
-    const auto first = chars.find_first_not_of(whitespace);
-    if (first == std::u32string::npos)
-        Reject("Invalid profile name");
-    const auto name =
-        chars.substr(first, chars.find_last_not_of(whitespace) - first + 1);
-    if (name.size() > 40 || std::ranges::any_of(name, [](char32_t c) {
-            return c < 32 || (c >= 127 && c <= 159);
-        }))
-        Reject("Invalid profile name");
-
-    std::string result;
-    utf8::utf32to8(name.begin(), name.end(), std::back_inserter(result));
-    if (std::ranges::equal(
-            result, std::string_view{"default"},
+    auto name = ParseSettingsName(body["name"]);
+    if (!name || std::ranges::equal(
+            *name, std::string_view{"default"},
             [](unsigned char a, char b) { return std::tolower(a) == b; }))
         Reject("Invalid profile name");
-    return result;
+    return std::move(*name);
 }
 
 } // namespace

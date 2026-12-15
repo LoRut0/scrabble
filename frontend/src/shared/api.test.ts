@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
-import { gameProfiles, getFieldTemplate, getPlayerProfile, listRooms, signIn } from './api'
+import { boardTemplates, gameProfiles, getFieldTemplate, getPlayerProfile, listRooms, signIn } from './api'
 import { changedRules } from './field'
 
 const field = { width: 2, height: 1, prices: [[0], [4]] }
@@ -58,6 +58,65 @@ describe('player profile', () => {
   ])('rejects invalid results %o', async invalid => {
     respond({ ...data, ...invalid })
     await expect(getPlayerProfile('token')).rejects.toThrow(ZodError)
+  })
+})
+
+describe('saved board templates', () => {
+  const template = { ...field, template_id: 3, name: 'Уголки' }
+  const saved = { templates: [template], saved_template_id: 3 }
+
+  it('saves only the dimensions and bonuses when the source board belongs to a profile', async () => {
+    const fetch = vi.fn(async () => Response.json(saved))
+    vi.stubGlobal('fetch', fetch)
+    await expect(boardTemplates('token', { action: 'save-board-template', name: template.name, field: custom }))
+      .resolves.toEqual(saved)
+    expect(fetch).toHaveBeenCalledWith('/game', expect.objectContaining({
+      body: JSON.stringify({ action: 'save-board-template', name: template.name, ...field, token: 'token' }),
+    }))
+  })
+
+  it('omits the layout on rename so a concurrent board edit survives', async () => {
+    const fetch = vi.fn(async () => Response.json(saved))
+    vi.stubGlobal('fetch', fetch)
+    await boardTemplates('token', { action: 'save-board-template', template_id: 3, name: template.name })
+    expect(fetch).toHaveBeenCalledWith('/game', expect.objectContaining({
+      body: JSON.stringify({ action: 'save-board-template', template_id: 3, name: template.name, token: 'token' }),
+    }))
+  })
+
+  it('keeps the latest name when replacing the layout from a stale copy', async () => {
+    const fetch = vi.fn(async () => Response.json(saved))
+    vi.stubGlobal('fetch', fetch)
+    const stale = { ...template, name: 'Было' }
+    await expect(boardTemplates('token', { action: 'save-board-template', template_id: 3, field: stale }))
+      .resolves.toEqual(saved)
+    expect(fetch).toHaveBeenCalledWith('/game', expect.objectContaining({
+      body: JSON.stringify({ action: 'save-board-template', template_id: 3, ...field, token: 'token' }),
+    }))
+  })
+
+  it('accepts empty lists on first use and after deletion', async () => {
+    respond({ templates: [] })
+    await expect(boardTemplates('token', { action: 'list-board-templates' })).resolves.toEqual({ templates: [] })
+    await expect(boardTemplates('token', { action: 'delete-board-template', template_id: 3 }))
+      .resolves.toEqual({ templates: [] })
+  })
+
+  it.each([
+    ['duplicate IDs', { templates: [template, template] }],
+    ['unknown saved ID', { ...saved, saved_template_id: 4 }],
+    ['invalid bonus', { templates: [{ ...template, prices: [[5], [1]] }] }],
+    ['invalid dimensions', { templates: [{ ...template, height: 2 }] }],
+    ['too many boards', { templates: Array.from({ length: 21 }, (_, i) => ({ ...template, template_id: i + 1 })) }],
+  ] as const)('rejects a template list with %s', async (_, invalid) => {
+    respond(invalid)
+    await expect(boardTemplates('token', { action: 'list-board-templates' })).rejects.toThrow(ZodError)
+  })
+
+  it.each([undefined, 3])('checks that the response identifies the edited board (%j)', async saved_template_id => {
+    respond({ templates: [template, { ...template, template_id: 4, name: 'Центр' }], saved_template_id })
+    await expect(boardTemplates('token', { action: 'save-board-template', template_id: 4, name: 'Центр', field }))
+      .rejects.toThrow('номер сохранённого шаблона')
   })
 })
 

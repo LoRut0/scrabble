@@ -140,7 +140,8 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
   private:
     enum class GameAction {
         join, create, create_helper_field, end, start, list,
-        list_profiles, save_profile, favorite_profile, delete_profile
+        list_profiles, save_profile, favorite_profile, delete_profile,
+        list_board_templates, save_board_template, delete_board_template
     };
     GameAction from_string_GameAction(const std::string &str) const;
 

@@ -1,4 +1,5 @@
 #include "http_handlers.hpp"
+#include "board_templates.hpp"
 #include "field_json.hpp"
 #include "game_profiles.hpp"
 #include "profile.hpp"
@@ -451,6 +452,12 @@ GameHandler::from_string_GameAction(const std::string &str) const {
         return GameAction::favorite_profile;
     } else if (str == "delete-profile") {
         return GameAction::delete_profile;
+    } else if (str == "list-board-templates") {
+        return GameAction::list_board_templates;
+    } else if (str == "save-board-template") {
+        return GameAction::save_board_template;
+    } else if (str == "delete-board-template") {
+        return GameAction::delete_board_template;
     } else if (str == "list") {
         return GameAction::list;
     }
@@ -673,6 +680,7 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     LOG_DEBUG() << "user_id = " << player.id;
 
     const GameProfiles profiles{sqlite_client_, player.id};
+    const BoardTemplates boards{sqlite_client_, player.id};
     const auto respond = [&request](const formats::json::Value &value) {
         request.GetHttpResponse().SetContentType(
             userver::http::content_type::kApplicationJson);
@@ -694,6 +702,13 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     case GameAction::delete_profile:
         profiles.Delete(json);
         return respond(profiles.List());
+    case GameAction::list_board_templates:
+        return respond(boards.List());
+    case GameAction::save_board_template:
+        return respond(boards.List(boards.Save(json)));
+    case GameAction::delete_board_template:
+        boards.Delete(json);
+        return respond(boards.List());
     case GameAction::join:
         return join_game_(request, player);
     case GameAction::start:
