@@ -229,7 +229,7 @@ void GameRoom::receive_message(const std::shared_ptr<PlayerSession> &session,
             return;
         }
     } else if (action == PlayerAction::pass) {
-        if (state.playersState[state.current_player].passes > 0)
+        if (state.PlayersYetToPass() == 1)
             before.emplace(state);
         game_.Pass();
     }

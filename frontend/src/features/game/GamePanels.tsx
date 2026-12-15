@@ -15,7 +15,7 @@ export function Players({ snapshot }: { snapshot: Snapshot | null }) {
           <div className={styles.player} key={id} aria-current={index === room.current_player}>
             <div>
               <span>{nick ?? `Игрок #${id}`}</span>
-              {surrendered ? <small>Сдался</small> : !!passes && <small>Пасов подряд · {passes} из 2</small>}
+              {surrendered ? <small>Сдался</small> : !!passes && <small>Спасовал</small>}
             </div>
             <strong>{score}</strong>
           </div>

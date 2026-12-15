@@ -11,6 +11,8 @@ const jokerScoring = (page: Page) => page.getByRole('combobox', { name: 'Очк�
 const cell = (page: Page, x: number, y: number) => page.locator(`[data-x="${x}"][data-y="${y}"]`)
 const score = (page: Page) => page.getByText('Очки за текущий ход').locator('strong')
 const profile = (page: Page) => page.getByRole('combobox', { name: 'Профиль игры' })
+const passed = (page: Page) => page.getByText('Спасовал', { exact: true })
+const allPassed = 'Все оставшиеся игроки спасовали подряд.'
 
 async function createDefault(page: Page, tiles?: number) {
   await button(page, 'Создать игру').click()
@@ -68,9 +70,9 @@ function pairs(tiles: Tile[]) {
     .map(second => [first, second] as const))
 }
 
-async function exchangeRack(player: Page, other: Page) {
+async function exchangeTiles(player: Page, other: Page, count?: number) {
   await button(player, 'Поменять фишки').click()
-  const tiles = await hand(player).all()
+  const tiles = (await hand(player).all()).slice(0, count)
   for (const tile of tiles) await tile.click()
   await button(player, 'Подтвердить обмен (' + tiles.length + ')').click()
   await expect(button(other, 'Пас')).toBeEnabled()
@@ -83,7 +85,7 @@ async function openingTiles(host: Page, guest: Page) {
     const invalid = tiles.filter(tile => 'БВДЖЗЛНПРСТФЦЧШЩ'.includes(tile.letter))
     const [valid] = pairs(tiles)
     if (valid && invalid.length >= 2) return { valid, invalid }
-    await exchangeRack(host, guest)
+    await exchangeTiles(host, guest)
     await button(guest, 'Пас').click()
     await expect(button(host, 'Пас')).toBeEnabled()
   }
@@ -108,8 +110,8 @@ async function crossingTiles(host: Page, guest: Page) {
       const match = bottom.find(pair => pair.every((tile, i) => words.has(top[i].letter + tile.letter)))
       if (match) return { top, bottom: match }
     }
-    await exchangeRack(host, guest)
-    await exchangeRack(guest, host)
+    await exchangeTiles(host, guest)
+    await exchangeTiles(guest, host)
   }
   throw new Error('Не удалось подобрать две пары с допустимыми пересечениями')
 }
@@ -386,7 +388,7 @@ test('выбор избранного профиля и настройка по�
   await expect(cell(page, 7, 3)).toHaveAttribute('data-bonus', '0')
 })
 
-test('шесть игроков ходят по очереди и завершают игру вничью после двух кругов пасов', async ({ page: host, browser, baseURL }) => {
+test('шесть игроков ходят по очереди и завершают игру вничью после одного круга пасов', async ({ page: host, browser, baseURL }) => {
   test.slow()
   const { nick } = await register(host)
   await button(host, 'Создать игру').click()
@@ -430,18 +432,17 @@ test('шесть игроков ходят по очереди и заверша
   for (const [index, page] of players.entries()) {
     await expect(host.locator('[aria-current=true] span')).toHaveText(names[index])
     await expect(button(page, 'Пас')).toBeEnabled()
+    await expect(passed(page)).toHaveCount(index)
     if (index === 5) await capture(page, 'six-player-turn-mobile')
     await button(page, 'Пас').click()
   }
-  await expect(button(host, 'Пас')).toBeEnabled()
-  for (const page of players) await button(page, 'Пас').click()
   for (const page of players) {
-    await expectEnding(page, 'Ничья', 'Все оставшиеся игроки дважды подряд спасовали.', 6)
+    await expectEnding(page, 'Ничья', allPassed, 6)
   }
   await capture(players[5], 'six-player-draw-mobile')
   await openResultHistory(host)
   await expect(host.getByRole('listitem')).toContainText('Ничья')
-  await expect(host.getByRole('listitem')).toContainText('Два круга пасов')
+  await expect(host.getByRole('listitem')).toContainText('Все спасовали')
   await expect(host.getByRole('listitem')).toContainText('1 место из 6')
   await expect(host.locator('[data-result=draw] dd')).toHaveText('1')
   await Promise.all(players.slice(1).map(guest => guest.close()))
@@ -476,7 +477,7 @@ test('обмен на телефоне и победа по очкам посл�
     expect(await group.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   }
   await button(host, 'Пас').click()
-  await expect(guest.getByText('Пасов подряд · 1 из 2')).toBeVisible()
+  await expect(passed(guest)).toBeVisible()
   await button(guest, 'Поменять фишки').tap()
   await hand(guest).first().tap()
   await hand(guest).last().tap()
@@ -484,7 +485,7 @@ test('обмен на телефоне и победа по очкам посл�
   await capture(guest, 'hand-65-mobile')
   await button(guest, 'Подтвердить обмен (2)').tap()
   await expect(button(host, 'Пас')).toBeEnabled()
-  await expect(host.getByText(/Пасов подряд/)).toHaveCount(0)
+  await expect(passed(host)).toHaveCount(0)
   await expect(guest.getByRole('log')).toContainText('Обмен фишек')
   const after = await rack(guest)
   await guest.reload()
@@ -1019,12 +1020,11 @@ async function playJoker(host: Page, guest: Page, mode: 1 | 2) {
   const hasJoker = async (page: Page) => (await rack(page)).some(tile => tile.letter === '*')
   if (!await hasJoker(guest)) {
     for (let i = 0; i < 10 && !await hasJoker(host); i++) {
-      await button(host, 'Поменять фишки').click()
-      await hand(host).first().click()
-      await button(host, 'Подтвердить обмен (1)').click()
+      await exchangeTiles(host, guest, 1)
       await button(guest, 'Пас').click()
       await expect(button(host, 'Пас')).toBeEnabled()
     }
+    expect(await hasJoker(host)).toBe(true)
   }
   const hostHasJoker = await hasJoker(host)
   const [player, other] = hostHasJoker ? [host, guest] : [guest, host]
@@ -1097,10 +1097,11 @@ test('обновление страницы в лобби и во время х�
   await button(host, 'Начать игру').click()
   for (const player of [host, guest]) await expect(hand(player)).toHaveCount(7)
 
-  const { valid } = await openingTiles(host, guest)
-  await button(host, 'Пас').click()
+  await exchangeTiles(host, guest, 1)
   await button(guest, 'Пас').click()
-  await expect(host.getByText(/Пасов подряд/)).toHaveCount(2)
+  await expect(button(host, 'Пас')).toBeEnabled()
+  const { valid } = await openingTiles(host, guest)
+  await expect(passed(host)).toHaveCount(1)
   const hostHand = await rack(host)
   const guestHand = await rack(guest)
   const points = await placeOpening(host, valid)
@@ -1109,7 +1110,7 @@ test('обновление страницы в лобби и во время х�
   await expect(hand(host)).toHaveCount(7)
   expect(await rack(host)).toEqual(hostHand)
   await expect(host.locator('[data-state=pending]')).toHaveCount(2)
-  await expect(host.getByText(/Пасов подряд/)).toHaveCount(2)
+  await expect(passed(host)).toHaveCount(1)
   await expect(score(host)).toHaveText(points)
   await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'empty')
   await button(host, 'Отправить слово').click()
@@ -1118,16 +1119,17 @@ test('обновление страницы в лобби и во время х�
   await expect(button(guest, 'Пас')).toBeEnabled()
   expect(await rack(guest)).toEqual(guestHand)
   for (const player of [host, guest]) {
-    await expect(player.getByText(/Пасов подряд/)).toHaveCount(0)
+    await expect(passed(player)).toHaveCount(0)
     await expect(cell(player, 7, 7)).toHaveText(valid[0].letter)
     await expect(cell(player, 8, 7)).toHaveText(valid[1].letter)
     await expect(player.locator('[aria-current=false] strong')).toHaveText(points)
     await expect(player.getByText('Осталось фишек')).toContainText('115')
   }
-  for (const page of [guest, host, guest, host]) await button(page, 'Пас').click()
+  await button(guest, 'Пас').click()
+  await expect(button(host, 'Пас')).toBeEnabled()
+  await button(host, 'Пас').click()
   for (const page of [host, guest]) {
-    const rows = await expectEnding(page, page === host ? 'Вы победили!' : 'Поражение',
-      'Все оставшиеся игроки дважды подряд спасовали.')
+    const rows = await expectEnding(page, page === host ? 'Вы победили!' : 'Поражение', allPassed)
     await expect(rows.locator('strong')).toHaveText([points, '0'])
   }
   await openResultHistory(guest)
@@ -1169,8 +1171,10 @@ test('обрыв связи после паса восстанавливает �
   expect(await rack(host)).toEqual(before)
   expect(connections).toBe(2)
   expect(passes).toBe(1)
+  await expect(passed(host)).toHaveCount(1)
   await button(guest, 'Пас').click()
-  await expect(button(host, 'Пас')).toBeEnabled()
+  await expectEnding(host, 'Ничья', allPassed)
+  await expectEnding(guest, 'Ничья', allPassed)
   await guest.close()
 })
 
@@ -1212,8 +1216,9 @@ test('места сохраняются без подключений, нова�
   await expect(button(replacement, 'Пас')).toBeEnabled()
   await expect(guest.getByRole('status')).toHaveText('Соединение закрыто')
   expect(await rack(replacement)).toEqual(originalHand)
-  await button(replacement, 'Пас').click()
-  await expect(button(host, 'Пас')).toBeEnabled()
+  await expect(passed(replacement)).toHaveCount(1)
+  await exchangeTiles(replacement, host, 1)
+  await expect(passed(host)).toHaveCount(0)
   await expect(host.getByText(/Соперник не в сети/)).toHaveCount(0)
   await expect(button(replacement, 'Завершить игру')).toHaveCount(0)
   const guestRequest = await gameRequests(replacement)
@@ -1269,8 +1274,7 @@ test('партия вдвоём с отдельными сессиями на д
 
   await expect(button(guest, 'Пас')).toBeDisabled()
   await button(host, 'Пас').click()
-  await button(guest, 'Пас').click()
-  await expect(button(host, 'Пас')).toBeEnabled()
+  await exchangeTiles(guest, host, 1)
   const { valid: tiles, invalid } = await openingTiles(host, guest)
   const first = hand(host).nth(tiles[0].index)
   const second = hand(host).nth(tiles[1].index)

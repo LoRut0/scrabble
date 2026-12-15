@@ -138,7 +138,7 @@ async def test_forced_end_and_replacement_are_unranked(player, register_player, 
             assert row['outcome'] == row['reason'] == 'force_ended' and row['place'] is None
 
 
-async def test_two_rounds_of_passes_draw_then_surrender(player, register_player, websocket_client):
+async def test_one_round_of_passes_draw_then_surrender(player, register_player, websocket_client):
     guest = await register_player()
     for reason in ('passes', 'last_player'):
         game_id = await player.game('create')
@@ -150,12 +150,11 @@ async def test_two_rounds_of_passes_draw_then_surrender(player, register_player,
             for socket in (host, other):
                 assert (await receive(socket))['ongoing']
             if reason == 'passes':
-                for i, socket in enumerate([host, other, host]):
-                    await socket.send(json.dumps({'action': 'pass'}))
-                    for receiver in (host, other):
-                        snapshot = await receive(receiver)
-                        assert snapshot['ongoing']
-                        assert [p['passes'] for p in snapshot['public']['players']] == [(i + 2) // 2, (i + 1) // 2]
+                await host.send(json.dumps({'action': 'pass'}))
+                for receiver in (host, other):
+                    snapshot = await receive(receiver)
+                    assert snapshot['ongoing']
+                    assert [p['passes'] for p in snapshot['public']['players']] == [1, 0]
                 await other.send(json.dumps({'action': 'pass'}))
             else:
                 await other.send(json.dumps({'action': 'surrender'}))
@@ -179,6 +178,38 @@ async def test_two_rounds_of_passes_draw_then_surrender(player, register_player,
         assert last['reason'] == 'last_player' and draw['reason'] == 'passes'
         assert last.get('surrendered', False) == (actor is guest)
         assert last['opponents'][0].get('surrendered', False) == (actor is player)
+
+
+async def test_final_pass_can_be_retried_after_archive_failure(player, register_player, websocket_client, users_db):
+    guest = await register_player()
+    game_id = await player.game('create')
+    await guest.game('join', game_id=game_id)
+    await player.game('start', game_id=game_id)
+    async with websocket_client.get('ws') as host, websocket_client.get('ws') as other:
+        await player.connect(host, game_id)
+        await receive(host)
+        await guest.connect(other, game_id)
+        await receive(other)
+        await host.send(json.dumps({'action': 'pass'}))
+        await receive(host)
+        before = await receive(other)
+        with closing(sqlite3.connect(users_db)) as db:
+            db.executescript(f"""
+                CREATE TRIGGER reject_passes BEFORE INSERT ON completed_games
+                WHEN NEW.game_id = {game_id}
+                BEGIN SELECT RAISE(ABORT, 'archive unavailable'); END;
+            """)
+            try:
+                await other.send(json.dumps({'action': 'pass'}))
+                assert await receive(other) == {'error': 'Could not save result'}
+                await other.send(json.dumps({'action': 'state'}))
+                assert await receive(other) == before
+            finally:
+                db.execute('DROP TRIGGER reject_passes')
+        await other.send(json.dumps({'action': 'pass'}))
+        for socket in (host, other):
+            assert (await receive(socket))['result']['reason'] == 'passes'
+    assert (await profile(player))['statistics']['draws'] == 1
 
 
 async def test_surrender_skips_seat_and_preserves_active_draft(player, register_player, websocket_client):

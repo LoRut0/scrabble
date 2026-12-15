@@ -189,8 +189,7 @@ async def test_player_count_controls_seats_deal_and_turns(player, register_playe
         await players[-1].game('join', game_id=game_id)
         await extra.game('join', game_id=game_id, error='Game is full')
 
-        for turn in range(count + 1):
-            current = turn % count
+        for current in range(count):
             for seat, ws in enumerate(sockets):
                 frame = await receive(ws)
                 public = frame['public']
@@ -200,8 +199,11 @@ async def test_player_count_controls_seats_deal_and_turns(player, register_playe
                 assert public['bag_size'] == 131 % count
                 assert len(frame['private']['hand']) == settings['hand_size']
                 assert ('pending_score' in frame['private']) == (seat == current)
-            if turn < count:
-                await sockets[current].send(json.dumps({'action': 'pass'}))
+            await sockets[current].send(json.dumps({'action': 'pass'}))
+        for ws in sockets:
+            final = await receive(ws)
+            assert not final['ongoing'] and final['result']['reason'] == 'passes'
+            assert [p['outcome'] for p in final['result']['players']] == ['draw'] * count
 
 
 async def test_room_keeps_its_settings_after_profile_changes(player, register_player, websocket_client):

@@ -92,6 +92,7 @@ struct GameState {
     // Count successful placements only. Passing and exchanging leave the board unchanged.
     int submitted_moves = 0;
     std::optional<EndReason> end_reason;
+    int PlayersYetToPass() const;
     // Same seat order as players and playersState.
     std::vector<PlayerResult> Results(EndReason reason) const;
 

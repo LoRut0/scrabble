@@ -12,7 +12,7 @@ const joined = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 const finished = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
 const outcomes = { win: 'Победа', draw: 'Ничья', loss: 'Поражение', force_ended: 'Завершена досрочно' }
 const endings = {
-  passes: 'Два круга пасов',
+  passes: 'Все спасовали',
   empty_bag: 'Мешок пуст',
   last_player: 'Остался один игрок',
   force_ended: 'Создатель завершил игру. В статистике не учитывается.',

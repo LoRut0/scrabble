@@ -499,16 +499,19 @@ void ScrabbleGame::CompleteMove_() {
     ResolveTurn_(state_.current_player);
 }
 
+int GameState::PlayersYetToPass() const {
+    return std::ranges::count_if(playersState, [](const PlayerState &player) {
+        return !player.surrendered && player.passes == 0;
+    });
+}
+
 void ScrabbleGame::ResolveTurn_(int acting_player) {
     const auto &players = state_.playersState;
-    const auto passed_twice = [](const PlayerState &player) {
-        return player.surrendered || player.passes >= 2;
-    };
     if (std::ranges::count(players, false, &PlayerState::surrendered) == 1)
         state_.end_reason = EndReason::LastPlayer;
     else if (state_.bag.empty())
         state_.end_reason = EndReason::EmptyBag;
-    else if (std::ranges::all_of(players, passed_twice))
+    else if (state_.PlayersYetToPass() == 0)
         state_.end_reason = EndReason::Passes;
 
     // An off-turn surrender leaves the current player's draft untouched.

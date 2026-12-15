@@ -92,8 +92,9 @@ void TestPlayerCount() {
                "deal full hands and visit each seat in order");
         game.Pass();
     }
-    Expect(game.whose_move_id() == 11 && game.get_game_state().bag.size() == 5,
-           "return to the host after all six turns");
+    Expect(game.get_game_state().end_reason == EndReason::Passes &&
+               game.get_game_state().bag.size() == 5,
+           "the sixth consecutive pass ends a six-player game");
 }
 
 void TestHandRefill() {
@@ -141,19 +142,16 @@ void TestPassEnd() {
     const auto &state = game.get_game_state();
     const auto &players = state.playersState;
     game.Pass();
-    game.Pass();
-    game.Pass();
-    Expect(!state.end_reason && players[0].passes == 2 && players[1].passes == 1,
-           "wait for every player's second pass");
+    Expect(!state.end_reason && players[0].passes == 1 && players[1].passes == 0,
+           "one pass leaves the second player a turn");
     Expect(!game.Change(2, {}) && !game.Change(2, {U'Б'}) &&
-               game.SubmitWord() == -1 && players[0].passes == 2,
+               game.SubmitWord() == -1 && players[0].passes == 1,
            "invalid moves cannot break the pass streak");
     Expect(game.Change(2, {U'А'}) && players[0].passes == 0 && players[1].passes == 0,
            "a successful exchange resets all passes");
     game.Pass();
-    game.Pass();
     Expect(game.TryPlaceTiles({{0, 0}, {1, 0}}, {U'А', U'А'}).empty() &&
-               players[0].passes == 1 && players[1].passes == 1,
+               players[0].passes == 1 && players[1].passes == 0,
            "previewing a word preserves all passes");
     Expect(game.SubmitWord() == 2 && players[0].passes == 0 && players[1].passes == 0,
            "a submitted word resets all passes");
@@ -162,19 +160,18 @@ void TestPassEnd() {
                return result.place == 0 && result.outcome == "force_ended";
            }), "a host closure gives no ranking regardless of the current scores");
 
-    for (int i = 0; i < 3; ++i)
-        game.Pass();
-    Expect(!state.end_reason && game.whose_move_id() == 1,
-           "a new streak also requires two full rounds");
+    game.Pass();
+    Expect(!state.end_reason && game.whose_move_id() == 2,
+           "passes before the submitted word no longer count");
     game.Pass();
     Expect(state.end_reason == EndReason::Passes &&
-               state.Results(*state.end_reason)[0].outcome == "win",
-           "the highest score wins after two rounds of passes");
+               state.Results(*state.end_reason)[1].outcome == "win",
+           "the highest score wins after one round of passes");
     game.Pass();
     Expect(!game.TryPlaceTiles({{2, 0}}, {U'А'}).empty() &&
                !game.Change(1, {U'А'}) && !game.Surrender(1) &&
-               game.SubmitWord() == -1 && players[0].passes == 2 &&
-               players[1].passes == 2 && state.end_reason == EndReason::Passes,
+               game.SubmitWord() == -1 && players[0].passes == 1 &&
+               players[1].passes == 1 && state.end_reason == EndReason::Passes,
            "finished games reject all further play");
 }
 
@@ -202,11 +199,11 @@ void TestSurrender() {
            "surrendering forfeits even the highest score");
 
     auto tied = UniformGame(Prices(2, {0}), 7, {1, 2, 3});
-    for (int i = 0; i < 5; ++i)
-        tied.Pass();
+    tied.Pass();
+    tied.Pass();
     const auto &tie = tied.get_game_state();
     Expect(!tie.end_reason && tied.Surrender(3) && tie.end_reason == EndReason::Passes,
-           "only the remaining players need to have passed twice");
+           "only the remaining players need to have passed");
     const auto draw = tie.Results(*tie.end_reason);
     Expect(draw[0].outcome == "draw" && draw[1].outcome == "draw" &&
                draw[2].outcome == "loss" && draw[2].place == 3,
@@ -399,14 +396,13 @@ void TestJokerScoring(JokerScoring mode, int opening, int crossing, int blanks_s
                state.playersState[0].score == opening + crossing,
            "a crossing reuses the joker's value without reusing the word bonus");
 
-    auto blanks = WithHand(U"**", Prices{{2}, {0}},
-                           [](const std::u32string &word) { return word == U"ЁЖ"; },
-                           mode);
-    blanks.Pass();
+    Game blanks([](const std::u32string &word) { return word == U"ЁЖ"; },
+                {Prices{{2}, {0}}, 2, mode}, 7, 7);
+    blanks.set_players({1, 2});
     blanks.Pass();
     Expect(blanks.TryPlaceTiles({{0, 0}, {1, 0}}, {U'Ё', U'Ж'}).empty() &&
                blanks.get_pending_score() == blanks_score &&
-               blanks.SubmitWord() == blanks_score && blanks.whose_move_id() == 2 &&
+               blanks.SubmitWord() == blanks_score && blanks.whose_move_id() == 1 &&
                blanks.get_game_state().playersState[0].passes == 0 &&
                blanks.get_game_state().playersState[1].passes == 0,
            "submitting an all-joker word resets all passes even at zero points");
