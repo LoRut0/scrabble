@@ -94,7 +94,9 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
           <section aria-label="Поле" className={styles.play} {...drag}>
             <div className={styles.boardArea}>
               <Board prices={snapshot?.public.prices ?? lobby?.public?.prices} letters={snapshot?.public.letters}
-                jokers={snapshot?.public.jokers} jokerScoring={jokerScoring} draft={draft} enabled={canPlace} onCell={clickCell} />
+                jokers={snapshot?.public.jokers} lastMoveTiles={snapshot?.public.last_move_tiles}
+                otherDraft={!mine && snapshot?.public.show_drafts ? snapshot.public.pending_tiles : undefined}
+                jokerScoring={jokerScoring} draft={draft} enabled={canPlace} onCell={clickCell} />
               {jokerCell && (
                 <JokerDialog jokerScoring={jokerScoring} onChoose={letter => clickCell(jokerCell.x, jokerCell.y, letter)}
                   onCancel={() => dispatch({ type: 'joker', cell: null })} />
@@ -110,6 +112,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                         )}
                         {lobby?.public && <p>Фишек на руке · {lobby.public.hand_size}</p>}
                         <p>Очки за джокера · {jokerScoringLabels[jokerScoring]}</p>
+                        {lobby?.public?.show_drafts && <p>Все игроки видят черновики друг друга.</p>}
                         {canStart && waitingForPlayers && <p>Дождитесь, пока все игроки войдут в комнату.</p>}
                         {!canStart && <p>Дождитесь, пока создатель комнаты начнёт игру.</p>}
                         {error && <p role="alert" className={ui.error}>{error}</p>}
@@ -143,6 +146,9 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                     {mine ? 'Ваш ход' : snapshot.public.player_count > 2 && currentNick
                       ? 'Сейчас ходит ' + currentNick : 'Ход соперника'}
                   </strong>
+                  {snapshot.public.show_drafts && <p>{mine
+                    ? 'Ваш черновик виден всем игрокам.'
+                    : 'Пунктиром отмечены фишки в черновике соперника.'}</p>}
                   {error ? <p role="alert" className={styles.error}>{error}</p>
                     : swap ? <p>Выберите фишки для обмена.</p>
                     : mine && <p>Перетащите фишку или выберите её и клетку. Нажатие на новую фишку вернёт её в руку.</p>}

@@ -13,6 +13,7 @@ const room = z.object({
   height: fieldSchema.shape.height.optional(),
   hand_size: handSizeSchema,
   joker_scoring: jokerScoringSchema,
+  show_drafts: z.boolean().default(false),
 }).refine(fitsBag)
 const roomList = z.union([
   z.object({ game_info_list: z.array(room) }),
@@ -130,6 +131,7 @@ const messages: Record<string, string> = {
   'No word formed': 'Добавьте букву, чтобы получилось слово.',
   'Word does not exist': 'Словарь не допускает такое слово.',
   'Invalid placement': 'Проверьте расположение фишек.',
+  'Invalid draft visibility': 'Проверьте настройку показа черновиков.',
   'Coordinates out of board': 'Фишка выходит за границы поля.',
   'Score too high': 'Слишком много очков за ход. Измените раскладку.',
   'Invalid tiles': 'Не удалось обменять выбранные фишки.',
@@ -217,9 +219,10 @@ export async function gameProfiles(token: string, request: ProfileAction | { act
   return result
 }
 
-export type GameSettings =
+export type GameSettings = { show_drafts?: boolean } & (
   | ({ profile_id: number } & Partial<Record<keyof GameRules, never>>)
   | (Partial<GameRules> & { profile_id?: never })
+)
 
 export type RoomAction =
   | ({ action: 'create' } & GameSettings)

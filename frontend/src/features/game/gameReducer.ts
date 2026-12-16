@@ -80,6 +80,15 @@ function restoreDraft(frame: Snapshot): Placement[] {
 
 function receive(state: GameState, event: Extract<GameEvent, { type: 'receive' }>): GameState {
   const { frame, settled, replyTo } = event
+  if ('event' in frame) {
+    const { snapshot } = state
+    if (state.status !== 'playing' || !snapshot?.public.show_drafts || myTurn(snapshot)
+      || frame.public.current_player !== snapshot.public.current_player) return state
+    return {
+      ...state,
+      snapshot: { ...snapshot, public: { ...snapshot.public, pending_tiles: frame.public.pending_tiles } },
+    }
+  }
   if ('error' in frame) {
     // A failed archive rolls back the move, keeping the previous preview valid.
     if (frame.error === 'Could not save result') {

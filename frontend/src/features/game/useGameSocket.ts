@@ -58,6 +58,11 @@ export function openGameSocket(id: number, token: string, dispatch: Dispatch<Gam
     ws.onmessage = event => {
       try {
         const frame = parseFrame(event.data)
+        // A pushed draft must never acknowledge a poll or a turn command.
+        if ('event' in frame) {
+          dispatch({ type: 'receive', frame, settled: false })
+          return
+        }
         if (!('error' in frame)) {
           retryDelay = initialRetryDelay
           write = send

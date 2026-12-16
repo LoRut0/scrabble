@@ -38,10 +38,21 @@
   background: linear-gradient(145deg, #fff4d5, #ffe2a6);
   box-shadow: inset 0 -2px 0 #d9b874;
 }
+.cell[data-last-move=true], .lastMove {
+  background: #e6deff;
+  color: #38226b;
+  box-shadow: inset 0 0 0 2px #7951be;
+}
 .cell[data-state=pending] {
   background: #c1f0cf;
   color: #104b35;
   box-shadow: inset 0 0 0 min(2px, .1em) #38956b;
+}
+.cell[data-state=draft] {
+  background: #d3f6f1;
+  color: #155650;
+  outline: 2px dashed #237e75;
+  outline-offset: -2px;
 }
 .cell[data-state=empty] { font-size: clamp(9px, var(--step) * .37, 18px); }
 .cell[data-opening=true] { border: 2px dashed currentColor; }

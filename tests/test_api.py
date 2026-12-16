@@ -69,6 +69,7 @@ async def test_create_and_join_game(player):
     assert await player.rooms() == [{
         'game_id': game_id, 'host_user_name': player.nick, 'num_of_users': 1,
         'width': 15, 'height': 15, 'hand_size': 7, 'joker_scoring': 1, 'player_count': 2,
+        'show_drafts': False,
     }]
 
 

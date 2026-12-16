@@ -36,6 +36,24 @@ afterEach(() => {
 })
 
 describe('game connection', () => {
+  it('keeps a state request outstanding when another player edits a draft', () => {
+    const dispatch = vi.fn()
+    const game = openGameSocket(42, 'token', dispatch)
+    vi.advanceTimersByTime(0)
+    const socket = sockets[0]
+    socket.open()
+    socket.snapshot()
+    vi.advanceTimersByTime(2_500)
+    const frame = { event: 'draft', public: { current_player: 1, pending_tiles: [] } }
+    socket.onmessage?.({ data: JSON.stringify(frame) })
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'receive', frame, settled: false })
+    socket.snapshot()
+    expect(dispatch).toHaveBeenLastCalledWith({
+      type: 'receive', frame: { ongoing: false }, replyTo: 'state', settled: true,
+    })
+    game.close()
+  })
+
   it('backs off until a snapshot arrives, then resets the retry delay', () => {
     const dispatch = vi.fn()
     const game = openGameSocket(42, 'token', dispatch)

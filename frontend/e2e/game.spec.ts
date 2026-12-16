@@ -616,6 +616,7 @@ test('обмен на телефоне и победа по очкам посл�
   await button(host, 'Отправить слово').click()
   for (const page of [host, guest]) {
     const rows = await expectEnding(page, page === host ? 'Вы победили!' : 'Поражение', 'В мешке закончились фишки.')
+    await expect(page.getByText('Фишки последнего хода')).toContainText(valid.map(tile => tile.letter).join(' · '))
     await expect(rows.first()).toContainText(nick)
     await expect(rows.locator('strong')).toHaveText([points, '0'])
   }
@@ -889,6 +890,7 @@ test('настройка прямоугольного поля и бонусы �
   await button(host, 'Отправить слово').click()
   for (const page of [host, guest]) {
     await expect(cell(page, 10, 3)).toHaveAttribute('data-state', 'placed')
+    await expect(cell(page, 10, 3)).toHaveAttribute('data-last-move', 'true')
     await expect(page.locator('[data-opening=true]')).toHaveCount(0)
     await expect(hand(page)).toHaveCount(10)
     await expect(page.getByText('Осталось фишек').locator('strong')).toHaveText('109')
@@ -898,6 +900,14 @@ test('настройка прямоугольного поля и бонусы �
   // The new row and both crossings count. The previous word bonuses have expired.
   const guestPlain = bottom[0].points + bottom[1].points
   expect(await scorePair(guest, 9, 4)).toBe(guestPlain * 2 + plain)
+  await expect(cell(guest, 9, 3)).toHaveAccessibleName(/прошлый ход/)
+  await expect(cell(guest, 9, 4)).not.toHaveAttribute('data-last-move', 'true')
+  await button(guest, 'Отправить слово').click()
+  for (const page of [host, guest]) {
+    await expect(cell(page, 9, 4)).toHaveAttribute('data-last-move', 'true')
+    await expect(cell(page, 10, 4)).toHaveAttribute('data-last-move', 'true')
+    await expect(page.locator('[data-last-move=true]')).toHaveCount(2)
+  }
   await guest.close()
 })
 
@@ -992,6 +1002,55 @@ test('сдавшийся игрок наблюдает за партией, по
     await expect(page.getByRole('listitem')).toContainText(page === winner ? '1 место из 3' : 'Вы сдались.')
   }
   await Promise.all([spectator.close(), winner.close()])
+})
+
+test('открытый черновик виден сопернику до отправки и после переподключения', async ({ page: host, browser, baseURL }) => {
+  const guest = await browser.newPage({ baseURL, viewport: phone })
+  const { nick } = await register(host)
+  await register(guest)
+  await button(host, 'Создать игру').click()
+  const visibility = host.getByRole('checkbox', { name: /Показывать черновики/ })
+  await expect(visibility).not.toBeChecked()
+  await visibility.check()
+  await button(host, 'Создать с этим полем').click()
+  await expect(room(host, nick)).toContainText('Открытые черновики')
+  await button(guest, 'Обновить').click()
+  for (const page of [host, guest]) {
+    await expect(room(page, nick)).toContainText('Открытые черновики')
+    await room(page, nick).getByText('Войти').click()
+    await expect(page.getByText('Все игроки видят черновики друг друга.')).toBeVisible()
+  }
+  await button(host, 'Начать игру').click()
+  await expect(hand(host)).toHaveCount(7)
+  const { valid } = await openingTiles(host, guest)
+  const [a, b] = valid
+  await expect(host.getByText('Ваш черновик виден всем игрокам.')).toBeVisible()
+  await hand(host).nth(a.index).dragTo(cell(host, 7, 7))
+  await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'draft')
+  await expect(cell(guest, 7, 7)).toHaveText(a.letter)
+  await expect(cell(guest, 7, 7)).toBeDisabled()
+  await expect(cell(guest, 7, 7)).not.toHaveAttribute('data-hand-index')
+  await expect(score(guest)).toHaveText('—')
+  await expect(guest.getByRole('alert')).toHaveCount(0)
+  await cell(host, 7, 7).dragTo(cell(host, 6, 8))
+  await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'empty')
+  await expect(cell(guest, 6, 8)).toHaveText(a.letter)
+  await hand(host).nth(b.index).dragTo(cell(host, 7, 7))
+  await expect(host.getByRole('alert')).toContainText('в один ряд')
+  await guest.reload()
+  await expect(guest.locator('[data-state=draft]')).toHaveCount(2)
+  await capture(guest, 'shared-draft-mobile')
+  await cell(host, 7, 7).click()
+  await expect(guest.locator('[data-state=draft]')).toHaveCount(1)
+  await button(host, 'Сбросить ход').click()
+  await expect(guest.locator('[data-state=draft]')).toHaveCount(0)
+  await placeOpening(host, valid)
+  await expect(guest.locator('[data-state=draft]')).toHaveCount(2)
+  await button(host, 'Отправить слово').click()
+  await expect(button(guest, 'Пас')).toBeEnabled()
+  await expect(guest.locator('[data-state=draft]')).toHaveCount(0)
+  await expect(guest.locator('[data-last-move=true]')).toHaveCount(2)
+  await guest.close()
 })
 
 test('перетаскивание фишек между рукой и полем сохраняет черновик до отправки', async ({ page: host, browser, baseURL }) => {
@@ -1197,6 +1256,7 @@ async function playJoker(host: Page, guest: Page, mode: 1 | 2) {
     await expect(cell(page, 7, 7)).toHaveAttribute('data-state', 'placed')
     await expect(cell(page, 7, 7)).toHaveText(assigned.letter)
     await expect(cell(page, 7, 7)).toHaveAttribute('data-joker', 'true')
+    await expect(cell(page, 7, 7)).toHaveAttribute('data-last-move', 'true')
     await expect(cell(page, 7, 7)).toHaveAttribute('data-points', String(value))
     await expect(page.locator('[aria-current=false] strong')).toHaveText(total)
   }
@@ -1228,6 +1288,7 @@ test('обновление страницы в лобби и во время х�
   await expect(hand(host)).toHaveCount(7)
   expect(await rack(host)).toEqual(hostHand)
   await expect(host.locator('[data-state=pending]')).toHaveCount(2)
+  await expect(host.locator('[data-last-move=true]')).toHaveCount(0)
   await expect(passed(host)).toHaveCount(1)
   await expect(score(host)).toHaveText(points)
   await expect(cell(guest, 7, 7)).toHaveAttribute('data-state', 'empty')
@@ -1240,11 +1301,16 @@ test('обновление страницы в лобби и во время х�
     await expect(passed(player)).toHaveCount(0)
     await expect(cell(player, 7, 7)).toHaveText(valid[0].letter)
     await expect(cell(player, 8, 7)).toHaveText(valid[1].letter)
+    await expect(player.locator('[data-last-move=true]')).toHaveCount(2)
     await expect(player.locator('[aria-current=false] strong')).toHaveText(points)
     await expect(player.getByText('Осталось фишек')).toContainText('115')
   }
   await button(guest, 'Пас').click()
   await expect(button(host, 'Пас')).toBeEnabled()
+  for (const player of [host, guest]) {
+    await expect(player.locator('[data-last-move=true]')).toHaveCount(0)
+    await expect(player.locator('[data-state=placed]')).toHaveCount(2)
+  }
   await button(host, 'Пас').click()
   for (const page of [host, guest]) {
     const rows = await expectEnding(page, page === host ? 'Вы победили!' : 'Поражение', allPassed)
@@ -1462,6 +1528,7 @@ test('партия вдвоём с отдельными сессиями на д
   await hand(guest).first().tap()
   await button(guest, 'Подтвердить обмен (1)').tap()
   await expect(button(host, 'Пас')).toBeEnabled()
+  await expect(host.locator('[data-last-move=true]')).toHaveCount(0)
   await expect(guest.getByRole('log')).toContainText('Обмен фишек')
   await expect(hand(guest)).toHaveCount(7)
   await expect(guest.getByText('Осталось фишек')).toContainText('115')

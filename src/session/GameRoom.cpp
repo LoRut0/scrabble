@@ -2,6 +2,7 @@
 #include "api/field_json.hpp"
 #include "utils/utils.hpp"
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <userver/formats/parse/common_containers.hpp>
@@ -11,6 +12,45 @@ namespace ScrabbleGame {
 using namespace userver;
 
 namespace {
+
+formats::json::ValueBuilder TileJson(int x, int y, const Tile &tile) {
+    formats::json::ValueBuilder value;
+    value["x"] = x;
+    value["y"] = y;
+    value["letter"] = Char32ToUtf8(tile.letter);
+    if (tile.joker)
+        value["joker"] = true;
+    return value;
+}
+
+formats::json::Value LastMoveTilesJson(const GameState &state) {
+    formats::json::ValueBuilder tiles;
+    tiles.Resize(0);
+    for (const auto &xy : state.last_move_coordinates) {
+        const int x = xy[0], y = xy[1];
+        tiles.PushBack(TileJson(x, y, *state.board_letters[x][y]));
+    }
+    return tiles.ExtractValue();
+}
+
+// Incomplete words are visible drafts. Malformed or overlapping cells are not.
+formats::json::Value PendingTilesJson(const GameState &state) {
+    formats::json::ValueBuilder tiles;
+    tiles.Resize(0);
+    std::set<std::pair<int, int>> seen;
+    for (const auto &xy : state.new_tiles_coordinates) {
+        if (xy.size() != 2 || xy[0] < 0 || xy[1] < 0 ||
+            static_cast<size_t>(xy[0]) >= state.board_letters.size() ||
+            static_cast<size_t>(xy[1]) >= state.board_letters[xy[0]].size() ||
+            state.board_letters[xy[0]][xy[1]] || !seen.emplace(xy[0], xy[1]).second)
+            return tiles.ExtractValue();
+    }
+    for (size_t i = 0; i < state.new_tiles.size(); ++i) {
+        const auto &xy = state.new_tiles_coordinates[i];
+        tiles.PushBack(TileJson(xy[0], xy[1], state.new_tiles[i]));
+    }
+    return tiles.ExtractValue();
+}
 
 std::string ReasonName(EndReason reason) {
     switch (reason) {
@@ -48,8 +88,9 @@ GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
 }
 
 GameRoom::GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game,
-                   OnClose on_close)
-    : game_id_{game_id}, game_(std::move(game)), on_close_(std::move(on_close)),
+                   bool show_drafts, OnClose on_close)
+    : game_id_{game_id}, game_(std::move(game)), show_drafts_(show_drafts),
+      on_close_(std::move(on_close)),
       players_{host} {}
 
 u_int64_t GameRoom::game_id() const { return game_id_; }
@@ -128,6 +169,7 @@ void GameRoom::finish_(EndReason reason) {
     // Both HTTP and WS finish under the room lock. Publish the exact same
     // rankings to all seats only after the history transaction commits.
     const auto summary = result_json_(result);
+    const auto last_move_tiles = LastMoveTilesJson(state);
     on_close_(state, result);
     open_ = false;
     for (auto &[id, session] : sessions_) {
@@ -135,6 +177,7 @@ void GameRoom::finish_(EndReason reason) {
             formats::json::ValueBuilder frame;
             frame["ongoing"] = false;
             frame["result"] = summary;
+            frame["public"]["last_move_tiles"] = last_move_tiles;
             frame["private"]["user_id"] = id;
             session->Close(formats::json::ToStableString(frame.ExtractValue()));
         } else {
@@ -263,6 +306,7 @@ std::string GameRoom::json_game_state_for_user(int user_id) {
     json_vb["public"]["player_count"] = player_count();
     json_vb["public"]["hand_size"] = hand_size();
     json_vb["public"]["joker_scoring"] = joker_scoring();
+    json_vb["public"]["show_drafts"] = show_drafts_;
     return formats::json::ToStableString(json_vb.ExtractValue());
 }
 
@@ -277,6 +321,9 @@ formats::json::Value GameRoom::public_state_() {
 
     json_vb["current_player"] = state.current_player;
     json_vb["bag_size"] = state.bag.size();
+    json_vb["last_move_tiles"] = LastMoveTilesJson(state);
+    if (show_drafts_)
+        json_vb["pending_tiles"] = PendingTilesJson(state);
 
     // The game uses the same seat order for scores and current_player.
     json_vb["players"].Resize(players_.size());
@@ -332,23 +379,9 @@ formats::json::Value GameRoom::private_state_(int user_id) {
         return json_vb.ExtractValue();
 
     json_vb["pending_score"] = game_.get_pending_score();
-    // Incomplete words are editable after reconnect, but malformed input
-    // must not break the next state request.
-    const auto &state = game_.get_game_state();
-    const auto &coords = state.new_tiles_coordinates;
-    if (!coords.empty() && coords.size() <= hand.size() &&
-        std::ranges::all_of(coords,
-                            [](const auto &xy) { return xy.size() == 2; })) {
-        json_vb["pending_tiles"].Resize(coords.size());
-        for (size_t i = 0; i < coords.size(); ++i) {
-            json_vb["pending_tiles"][i]["x"] = coords[i][0];
-            json_vb["pending_tiles"][i]["y"] = coords[i][1];
-            const auto &tile = state.new_tiles[i];
-            json_vb["pending_tiles"][i]["letter"] = Char32ToUtf8(tile.letter);
-            if (tile.joker)
-                json_vb["pending_tiles"][i]["joker"] = true;
-        }
-    }
+    const auto pending = PendingTilesJson(game_.get_game_state());
+    if (!pending.IsEmpty())
+        json_vb["pending_tiles"] = pending;
     return json_vb.ExtractValue();
 }
 
@@ -361,20 +394,34 @@ void GameRoom::action_place_(const formats::json::Value &json_msg,
     const auto joker_indices =
         json_msg["joker_indices"].As<std::vector<int>>(std::vector<int>{});
 
-    if (coordinates.empty() && letters.empty() && joker_indices.empty()) {
+    std::string error;
+    if (coordinates.empty() && letters.empty() && joker_indices.empty())
         game_.ClearPlacement();
-        session.send_raw_message(json_game_state_for_user(session.user_id));
-        return;
-    }
+    else
+        error = game_.TryPlaceTiles(std::move(coordinates), letters, joker_indices);
 
-    auto error = game_.TryPlaceTiles(std::move(coordinates), letters, joker_indices);
-    if (!error.empty()) {
+    // The author receives exactly one reply per command, even for an invalid word.
+    if (error.empty()) {
+        session.send_raw_message(json_game_state_for_user(session.user_id));
+    } else {
         formats::json::ValueBuilder vb;
         vb["error"] = error;
         session.send_raw_message(formats::json::ToStableString(vb.ExtractValue()));
-        return;
     }
-    send_new_states();
+    if (!show_drafts_)
+        return;
+
+    // Send only the changed draft, once per edit, without hands or validation.
+    const auto &state = game_.get_game_state();
+    formats::json::ValueBuilder event;
+    event["event"] = "draft";
+    event["public"]["current_player"] = state.current_player;
+    event["public"]["pending_tiles"] = PendingTilesJson(state);
+    const auto message = formats::json::ToStableString(event.ExtractValue());
+    for (const auto &[id, other] : sessions_) {
+        if (id != session.user_id)
+            other->send_raw_message(message);
+    }
 }
 
 } // namespace ScrabbleGame

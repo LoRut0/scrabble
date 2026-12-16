@@ -495,7 +495,8 @@ GameHandler::GameHandler(const components::ComponentConfig &config,
 
 std::string GameHandler::create_game_(server::http::HttpRequest &request,
                                       const ScrabbleGame::RoomPlayer &host,
-                                      ScrabbleGame::GameSettings settings) const {
+                                      ScrabbleGame::GameSettings settings,
+                                      bool show_drafts) const {
     const int user_id = host.id;
     ScrabbleGame::ScrabbleGame game(word_checker_, std::move(settings));
     LOG_DEBUG() << "create_game_: before select";
@@ -538,7 +539,7 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
             rooms->remove_room(new_game_id);
     };
     game_storage_client_->new_room(std::make_shared<ScrabbleGame::GameRoom>(
-        new_game_id, host, std::move(game), std::move(on_close)));
+        new_game_id, host, std::move(game), show_drafts, std::move(on_close)));
     LOG_DEBUG() << "create_game_: done";
 
     request.SetResponseStatus(server::http::HttpStatus::OK);
@@ -656,6 +657,7 @@ std::string GameHandler::list_games_(server::http::HttpRequest &request) const {
         vb_game_info["height"] = room->height();
         vb_game_info["hand_size"] = room->hand_size();
         vb_game_info["joker_scoring"] = room->joker_scoring();
+        vb_game_info["show_drafts"] = room->show_drafts();
         json_vb["game_info_list"].PushBack(std::move(vb_game_info));
     }
 
@@ -687,9 +689,15 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
         return formats::json::ToStableString(value);
     };
     switch (from_string_GameAction(action)) {
-    case GameAction::create:
+    case GameAction::create: {
         // Validate all settings before replacing the host's room.
-        return create_game_(request, player, profiles.ForGame(json));
+        const auto visibility = json["show_drafts"];
+        if (!visibility.IsMissing() && !visibility.IsBool())
+            throw server::handlers::ClientError{
+                server::handlers::ExternalBody{"Invalid draft visibility"}};
+        return create_game_(request, player, profiles.ForGame(json),
+                            visibility.As<bool>(false));
+    }
     case GameAction::create_helper_field:
         return respond(FieldJson(ReadDefaultField(json)).ExtractValue());
     case GameAction::list_profiles:

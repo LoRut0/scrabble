@@ -25,7 +25,7 @@ class GameRoom {
   public:
     using OnClose = std::function<void(const GameState &, const GameResult &)>;
     GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game,
-             OnClose on_close);
+             bool show_drafts, OnClose on_close);
 
     u_int64_t game_id() const;
     // The lobby can read this metadata without locking or touching turn state.
@@ -34,6 +34,7 @@ class GameRoom {
     int player_count() const { return game_.get_players_max(); }
     int hand_size() const { return hand_size_; }
     int joker_scoring() const { return joker_scoring_; }
+    bool show_drafts() const { return show_drafts_; }
 
     // Only the first join by a new player needs a database record.
     bool join(const RoomPlayer &player, const std::function<void()> &record_join);
@@ -54,6 +55,7 @@ class GameRoom {
     const int height_{game_.height()};
     const int hand_size_{static_cast<int>(game_.get_game_state().TILES_MAX_IN_HAND)};
     const int joker_scoring_{static_cast<int>(game_.get_game_state().joker_scoring)};
+    const bool show_drafts_;
     const OnClose on_close_;
     bool ongoing_{false};
     bool open_{true};

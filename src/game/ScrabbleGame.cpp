@@ -392,6 +392,7 @@ int ScrabbleGame::SubmitWord() {
 
     player.score += score;
     ++state_.submitted_moves;
+    state_.last_move_coordinates = std::move(state_.new_tiles_coordinates);
     CompleteMove_();
     return score;
 }
@@ -467,6 +468,7 @@ bool ScrabbleGame::Change(const int64_t user_id, std::vector<char32_t> tiles) {
     state_.bag.insert(state_.bag.end(), tiles.begin(), tiles.end());
     hand = std::move(remaining);
     state_.FillHand(state_.current_player);
+    state_.last_move_coordinates.clear();
     CompleteMove_();
     return true;
 }
@@ -481,6 +483,7 @@ void ScrabbleGame::Pass() {
     if (state_.end_reason || state_.players.empty())
         return;
     ++state_.playersState[state_.current_player].passes;
+    state_.last_move_coordinates.clear();
     ResolveTurn_(state_.current_player);
 }
 
@@ -489,6 +492,8 @@ bool ScrabbleGame::Surrender(int64_t user_id) {
     if (state_.end_reason || seat < 0 || state_.playersState[seat].surrendered)
         return false;
     state_.playersState[seat].surrendered = true;
+    if (seat == state_.current_player)
+        state_.last_move_coordinates.clear();
     ResolveTurn_(seat);
     return true;
 }

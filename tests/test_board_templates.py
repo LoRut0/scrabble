@@ -44,7 +44,7 @@ async def test_template_crud_and_profile_snapshot(player, users_db, websocket_cl
     async with websocket_client.get('ws') as ws:
         await player.connect(ws, game_id)
         state = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
-        assert state['public'] == {**FIELD, **rules, 'num_of_users': 1}
+        assert state['public'] == {**FIELD, **rules, 'num_of_users': 1, 'show_drafts': False}
 
 
 async def test_template_rename_and_layout_are_independent(player):

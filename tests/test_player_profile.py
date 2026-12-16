@@ -230,6 +230,7 @@ async def test_surrender_skips_seat_and_preserves_active_draft(player, register_
         current, spectator = await receive(host), await receive(other)
         assert current['private']['pending_tiles'] == [{'x': 7, 'y': 7, 'letter': tile}]
         assert 'pending_tiles' not in spectator['private']
+        assert 'pending_tiles' not in spectator['public']
         assert current['public']['players'][1]['surrendered']
         await other.send(json.dumps({'action': 'surrender'}))
         assert await receive(other) == {'error': 'Already surrendered'}
@@ -267,6 +268,7 @@ async def test_finish_is_atomic_and_counts_offline_players_once(player, register
         await ws.send(json.dumps({'action': 'place', 'letters': 'ПО', 'coordinates': [[0, 0], [1, 0]]}))
         preview = await receive(ws)
         assert preview['private']['pending_score'] == 3
+        assert preview['public']['last_move_tiles'] == []
         # Reject the final write after one seat was saved. The same pending
         # word must still be submittable and credit both players exactly once.
         with closing(sqlite3.connect(users_db)) as db:
@@ -287,6 +289,7 @@ async def test_finish_is_atomic_and_counts_offline_players_once(player, register
         await ws.send(json.dumps({'action': 'submit'}))
         final = await receive(ws)
         assert final['result']['reason'] == 'empty_bag'
+        assert final['public']['last_move_tiles'] == preview['private']['pending_tiles']
         assert sum(p['score'] for p in final['result']['players']) == 3
     assert await player.rooms() == []
     await player.game('end', game_id=game_id, error='User is not host')

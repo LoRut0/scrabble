@@ -81,6 +81,28 @@ Game UniformGame(Prices prices, int rack = 7, std::vector<int64_t> ids = {1, 2})
     return game;
 }
 
+void TestLastMoveTiles() {
+    auto game = UniformGame(Prices(6, {0}), 7, {1, 2, 3});
+    const auto &last = game.get_game_state().last_move_coordinates;
+    const Coordinates opening{{3, 0}, {2, 0}};
+    Expect(game.TryPlaceTiles(Coordinates(opening), {U'А', U'А'}).empty() && last.empty(),
+           "preview is private until submitted");
+    Expect(game.SubmitWord() == 2 && last == opening, "remember only committed tiles");
+    Expect(game.Surrender(3) && !game.Change(2, {U'Б'}) &&
+               !game.TryPlaceTiles({{3, 0}}, {U'А'}).empty() &&
+               game.SubmitWord() == -1 && last == opening,
+           "off-turn surrender and rejected moves leave the last turn intact");
+    Expect(game.TryPlaceTiles({{1, 0}}, {U'А'}).empty() && last == opening,
+           "the next draft does not replace the previous move");
+    Expect(game.SubmitWord() == 3 && last == Coordinates{{1, 0}},
+           "exclude old letters from an extended word");
+    Expect(game.Change(1, {U'А'}) && last.empty(), "exchange clears last move");
+    Expect(game.TryPlaceTiles({{4, 0}}, {U'А'}).empty() && game.SubmitWord() == 4,
+           "submit after exchange");
+    game.Pass();
+    Expect(last.empty(), "pass clears last move");
+}
+
 void TestPlayerCount() {
     auto accept = [](const std::u32string &) { return true; };
     Expect(Game(accept).get_players_max() == 2, "default to two players");
@@ -188,7 +210,8 @@ void TestSurrender() {
            "skip surrendered seats after a word");
     Expect(game.TryPlaceTiles({{2, 0}}, {U'А'}).empty() &&
                game.Surrender(13) && game.whose_move_id() == 14 &&
-               game.get_pending_score() == -1 && !state.board_letters[2][0],
+               game.get_pending_score() == -1 && !state.board_letters[2][0] &&
+               state.last_move_coordinates.empty(),
            "surrendering on turn discards the draft and advances");
     Expect(game.Surrender(11) && state.end_reason == EndReason::LastPlayer,
            "the last active player wins immediately");
@@ -463,6 +486,7 @@ void TestScoreOverflow() {
 
 int main() try {
     TestBonusesAndCrossings();
+    TestLastMoveTiles();
     TestPlayerCount();
     TestHandRefill();
     TestPassEnd();

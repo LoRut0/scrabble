@@ -33,6 +33,44 @@ function put(state: GameState, index: number, x: number, y: number, letter?: str
 }
 
 describe('game protocol', () => {
+  it('applies draft events only to spectators of the current open turn', () => {
+    const tiles = [{ x: 7, y: 7, letter: 'Я', joker: true }]
+    const update = (state: GameState, pending_tiles = tiles, current_player = 1) => gameReducer(state, {
+      type: 'receive', settled: false,
+      frame: parseFrame(JSON.stringify({ event: 'draft', public: { current_player, pending_tiles } })),
+    })
+    const hidden = receive(initialState, snapshot())
+    expect(update(hidden)).toBe(hidden)
+    const frame = snapshot()
+    frame.public.show_drafts = true
+    const waiting = receive(initialState, frame)
+    expect(update(waiting, tiles, 0)).toBe(waiting)
+    const next = update(waiting)
+    expect(next.snapshot?.public.pending_tiles).toEqual(tiles)
+    expect(next.snapshot?.public.letters[7][7]).toBe(' ')
+    expect(next.snapshot?.private).toBe(frame.private)
+    expect(next.draft).toEqual([])
+    expect(next.history).toBe(waiting.history)
+    expect(update(next, []).snapshot?.public.pending_tiles).toEqual([])
+    const mine = snapshot(-1)
+    mine.public.show_drafts = true
+    const editing = put(receive(initialState, mine), 0, 7, 7)
+    expect(update(editing, tiles, 0)).toBe(editing)
+  })
+
+  it('restores the previous move independently of the current draft', () => {
+    const frame = snapshot(-1, 4, 3)
+    frame.public.letters[2][1] = 'О'
+    frame.public.jokers = [[2, 1]]
+    frame.public.last_move_tiles = [{ x: 2, y: 1, letter: 'О', joker: true }]
+    frame.private.pending_tiles = [{ x: 3, y: 1, letter: 'Т' }]
+    const parsed = parseFrame(JSON.stringify(frame))
+    const state = gameReducer(initialState, { type: 'receive', frame: parsed, settled: true })
+    expect(state.snapshot?.public.last_move_tiles).toEqual(frame.public.last_move_tiles)
+    expect(state.draft).toEqual([{ x: 3, y: 1, letter: 'Т', handIndex: 2 }])
+    expect(moveTile(state, 0, { x: 2, y: 1 })).toBeNull()
+  })
+
   it('marks the central cells until a word has been submitted', () => {
     expect(openingCells(snapshot(-1).public.letters)).toEqual(new Set([7 * 15 + 7]))
     expect(openingCells(snapshot(-1, 5, 4).public.letters)).toEqual(new Set([7, 12]))

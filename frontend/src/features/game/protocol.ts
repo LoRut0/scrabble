@@ -4,7 +4,19 @@ import { JokerScoring, jokerScoringSchema, matchesField, rulesSchema } from '../
 
 // Servers without a joker_scoring field always score live jokers at zero.
 // Newly created profiles still use the default from rulesSchema.
-const roomRules = rulesSchema.safeExtend({ joker_scoring: jokerScoringSchema.default(JokerScoring.Zero) })
+const roomRules = rulesSchema.safeExtend({
+  joker_scoring: jokerScoringSchema.default(JokerScoring.Zero),
+  show_drafts: z.boolean().optional(),
+})
+
+const tile = z.object({
+  x: z.int(), y: z.int(), letter: z.string(), joker: z.boolean().optional(),
+})
+const boardTiles = z.array(tile.extend({ x: z.int().nonnegative(), y: z.int().nonnegative() }))
+const draftEvent = z.object({
+  event: z.literal('draft'),
+  public: z.object({ current_player: z.int().nonnegative(), pending_tiles: boardTiles }),
+})
 
 const game = z.object({
   ongoing: z.literal(true),
@@ -20,6 +32,8 @@ const game = z.object({
       passes: z.int().nonnegative().optional(),
     })),
     letters: z.array(z.array(z.string())),
+    last_move_tiles: boardTiles.optional(),
+    pending_tiles: boardTiles.optional(),
     jokers: z.array(z.tuple([z.int().nonnegative(), z.int().nonnegative()])).optional(),
   }).refine(({ letters, width, height }) => matchesField(letters, width, height))
     .refine(({ players, player_count, current_player }) =>
@@ -28,9 +42,7 @@ const game = z.object({
     user_id: z.int().optional(),
     hand: z.array(z.string()),
     pending_score: z.int().optional(),
-    pending_tiles: z.array(z.object({
-      x: z.int(), y: z.int(), letter: z.string(), joker: z.boolean().optional(),
-    })).optional(),
+    pending_tiles: z.array(tile).optional(),
   }),
 })
 // A malformed final result must never be treated as a fresh lobby.
@@ -43,6 +55,7 @@ const lobby = z.strictObject({
 })
 const finished = z.object({
   ongoing: z.literal(false),
+  public: z.object({ last_move_tiles: boardTiles }).optional(),
   private: z.object({ user_id: z.int() }),
   result: z.object({
     reason: endReasonSchema,
@@ -60,6 +73,7 @@ const finished = z.object({
 }).refine(({ result, private: viewer }) => result.players.some(player => player.id === viewer.user_id))
 const serverFrame = z.union([
   z.object({ error: z.string() }),
+  draftEvent,
   finished,
   lobby,
   game,

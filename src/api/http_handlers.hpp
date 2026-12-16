@@ -152,7 +152,8 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
      */
     std::string create_game_(server::http::HttpRequest &request,
                              const ScrabbleGame::RoomPlayer &host,
-                             ScrabbleGame::GameSettings settings) const;
+                             ScrabbleGame::GameSettings settings,
+                             bool show_drafts) const;
     /*
      * @brief adds user to game players
      * @param {"token"} user token

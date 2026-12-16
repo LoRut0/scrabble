@@ -99,6 +99,8 @@ struct GameState {
     // Both matrices use [x][y]. A bonus is active while its square is empty.
     Letters board_letters;
     Prices board_prices;
+    // Only tiles added on the previous turn. Their values live on the board.
+    std::vector<std::vector<int>> last_move_coordinates;
 
     /*
      * @brief fills player's hand with tiles

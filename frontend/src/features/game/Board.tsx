@@ -4,12 +4,15 @@ import { FieldGrid } from '../../shared/FieldGrid'
 import field from '../../shared/field.module.css'
 import ui from '../../shared/ui.module.css'
 import type { Placement } from './gameReducer'
+import type { Snapshot } from './protocol'
 import styles from './Board.module.css'
 
 type BoardProps = {
   prices?: number[][]
   letters?: string[][]
   jokers?: [number, number][]
+  lastMoveTiles?: Snapshot['public']['last_move_tiles']
+  otherDraft?: Snapshot['public']['pending_tiles']
   jokerScoring: JokerScoring
   draft: Placement[]
   enabled: boolean
@@ -18,15 +21,21 @@ type BoardProps = {
 
 const placeholder = Array.from({ length: DEFAULT_SIZE }, () => Array<number>(DEFAULT_SIZE).fill(0))
 
-export function Board({ prices = placeholder, letters, jokers, jokerScoring, draft, enabled, onCell }: BoardProps) {
+export function Board({
+  prices = placeholder, letters, jokers, lastMoveTiles, otherDraft, jokerScoring, draft, enabled, onCell,
+}: BoardProps) {
+  const lastMove = new Set(lastMoveTiles?.map(({ x, y }) => y * prices.length + x))
+
   function tileAt(x: number, y: number) {
     const letter = letters?.[x][y]
     if (letter && letter !== ' ') return { letter, joker: jokers?.some(([jx, jy]) => jx === x && jy === y) }
+    const shared = otherDraft?.find(tile => tile.x === x && tile.y === y)
+    if (shared) return { ...shared, preview: true }
     return draft.find(tile => tile.x === x && tile.y === y)
   }
 
   return <FieldGrid label="Игровое поле" prices={prices} enabled={enabled} onCell={onCell}
-    tileAt={tileAt} jokerScoring={jokerScoring} opening={letters && openingCells(letters)} />
+    tileAt={tileAt} jokerScoring={jokerScoring} opening={letters && openingCells(letters)} lastMove={lastMove} />
 }
 
 export function JokerDialog({ jokerScoring, onChoose, onCancel }: {
@@ -70,13 +79,14 @@ export function JokerDialog({ jokerScoring, onChoose, onCancel }: {
 
 export function BonusLegend() {
   return (
-    <ul className={styles.legend} aria-label="Бонусы клеток">
+    <ul className={styles.legend} aria-label="Обозначения на поле">
       {bonuses.map(({ label, short }, code) => short && (
         <li key={code}>
           <span className={field.bonus} data-bonus={code} aria-hidden="true">{short}</span>
           {label}
         </li>
       ))}
+      <li><span className={field.lastMove} aria-hidden="true">А</span>Прошлый ход</li>
     </ul>
   )
 }

@@ -29,7 +29,7 @@ async def receive(ws):
 def lobby(settings, *, is_host=True, joined=1):
     return {
         'ongoing': False,
-        'public': {'joker_scoring': 1, 'player_count': 2, 'num_of_users': joined, **settings},
+        'public': {'joker_scoring': 1, 'player_count': 2, 'num_of_users': joined, 'show_drafts': False, **settings},
         'private': {'is_host': is_host},
     }
 
@@ -63,7 +63,7 @@ async def test_create_infers_dimensions_and_preserves_column_order(player, webso
         assert await player.rooms() == [{
             'host_user_name': player.nick, 'game_id': game_id, 'num_of_users': 1,
             'width': expected['width'], 'height': expected['height'], 'hand_size': 7,
-            'joker_scoring': 1, 'player_count': 2,
+            'joker_scoring': 1, 'player_count': 2, 'show_drafts': False,
         }]
         async with websocket_client.get('ws') as ws:
             await player.connect(ws, game_id)
@@ -80,6 +80,7 @@ async def test_favorite_is_only_applied_when_requested(player, websocket_client)
         ({}, standard),
         ({'profile_id': 0}, standard),
         ({'profile_id': profile_id}, custom),
+        ({'profile_id': profile_id, 'show_drafts': True}, {**custom, 'show_drafts': True}),
         ({'width': 1, 'height': 1}, {'width': 1, 'height': 1, 'prices': [[4]], 'hand_size': 7}),
         ({'hand_size': 5}, {**standard, 'hand_size': 5}),
         ({'player_count': 3}, {**standard, 'player_count': 3}),
@@ -109,6 +110,9 @@ async def test_invalid_settings_preserve_existing_room_and_profile(player):
     game_id = await player.game('create', **CUSTOM)
     saved = await player.game('save-profile', name='Поле', **CUSTOM)
     profile = {'profile_id': saved['saved_profile_id'], 'name': 'Не сохранять'}
+
+    for value in (0, 1, 'true', None, []):
+        await player.game('create', show_drafts=value, error='Invalid draft visibility')
 
     for value in (0, 1, -1, 7, 2.5, '3', None, True, 2**32):
         await player.game('create', player_count=value, error='Invalid player count')
@@ -204,6 +208,53 @@ async def test_player_count_controls_seats_deal_and_turns(player, register_playe
             final = await receive(ws)
             assert not final['ongoing'] and final['result']['reason'] == 'passes'
             assert [p['outcome'] for p in final['result']['players']] == ['draw'] * count
+
+
+async def test_live_drafts_are_shared_only_on_the_board(player, register_player, websocket_client):
+    guest, third = await register_player(), await register_player()
+    game_id = await player.game('create', player_count=3, show_drafts=True)
+    assert (await player.rooms())[0]['show_drafts'] is True
+    for actor in (guest, third):
+        await actor.game('join', game_id=game_id)
+    await player.game('start', game_id=game_id)
+    async with AsyncExitStack() as stack:
+        host, other, observer = [await stack.enter_async_context(websocket_client.get('ws')) for _ in range(3)]
+        await player.connect(host, game_id)
+        hand = (await receive(host))['private']['hand']
+        letter = next(t for t in hand if t != '*')
+        for actor, ws in [(guest, other), (third, observer)]:
+            await actor.connect(ws, game_id)
+            assert (await receive(ws))['public']['pending_tiles'] == []
+
+        async def edit(coords, letters, expected, error=None):
+            await host.send(json.dumps({'action': 'place', 'coordinates': coords, 'letters': letters}))
+            reply = await receive(host)
+            if error:
+                assert reply == {'error': error}
+            else:
+                assert reply['public']['pending_tiles'] == expected
+            for ws in (other, observer):
+                assert await receive(ws) == {
+                    'event': 'draft', 'public': {'current_player': 0, 'pending_tiles': expected},
+                }
+
+        for x in (7, 8):
+            draft = [{'x': x, 'y': 7, 'letter': letter}]
+            await edit([[x, 7]], letter, draft, 'No word formed')
+        await other.send(json.dumps({'action': 'state'}))
+        current = await receive(other)
+        assert current['public']['pending_tiles'] == draft
+        assert current['public']['letters'][8][7] == ' '
+        assert set(current['private']) == {'user_id', 'hand'}
+        await edit([], '', [])
+        await edit([[7, 7], [7, 7]], ''.join(hand[:2]).replace('*', 'А'), [],
+                   'Coordinates already occupied by another Tile')
+        await edit([[8, 7]], letter, draft, 'No word formed')
+        await host.send(json.dumps({'action': 'pass'}))
+        for ws in (host, other, observer):
+            frame = await receive(ws)
+            assert frame['public']['current_player'] == 1
+            assert frame['public']['pending_tiles'] == []
 
 
 async def test_room_keeps_its_settings_after_profile_changes(player, register_player, websocket_client):

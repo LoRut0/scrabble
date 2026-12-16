@@ -53,6 +53,20 @@
 .label select { text-overflow: ellipsis; cursor: pointer; }
 .label input[aria-invalid=true] { border-color: var(--red); }
 .dialog .hint { margin: 10px 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.drafts {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  background: #f3f6fc;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.drafts input { flex: none; width: 18px; height: 18px; margin: 1px 0; accent-color: var(--blue); }
+.drafts small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .actions {
   justify-content: flex-end;
   margin-top: 16px;

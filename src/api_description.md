@@ -89,6 +89,18 @@ returns
 
 При успехе сервер возвращает идентификатор комнаты текстом, например `42`.
 
+### Видимость черновиков
+
+В `create` можно передать логический параметр `show_drafts` (по умолчанию
+`false`). Он действует только в создаваемой комнате и совместим как с
+`profile_id`, так и с разовыми правилами. Другое значение возвращает
+HTTP 400 `Invalid draft visibility`. Режим виден в списке комнат и в
+`public.show_drafts` в лобби и во время партии.
+
+```json
+{"token":"…","action":"create","profile_id":0,"show_drafts":true}
+```
+
 ### Количество игроков и фишек на руке
 
 В `create` и `save-profile` параметр `player_count` задаёт точное число участников
@@ -330,7 +342,7 @@ returns
 ```json
 {
   "game_info_list": [
-    {"game_id": 42, "host_user_name": "host", "num_of_users": 1, "player_count": 3, "width": 3, "height": 2, "hand_size": 5, "joker_scoring": 2}
+    {"game_id": 42, "host_user_name": "host", "num_of_users": 1, "player_count": 3, "width": 3, "height": 2, "hand_size": 5, "joker_scoring": 2, "show_drafts": false}
   ]
 }
 ```
@@ -371,7 +383,7 @@ HTTP 400 с текстом `User is not host`. Если `num_of_users` мень�
 ```json
 {
   "ongoing": false,
-  "public": {"width": 3, "height": 2, "prices": [[4, 0], [0, 3], [2, 0]], "player_count": 3, "num_of_users": 1, "hand_size": 5, "joker_scoring": 2},
+  "public": {"width": 3, "height": 2, "prices": [[4, 0], [0, 3], [2, 0]], "player_count": 3, "num_of_users": 1, "hand_size": 5, "joker_scoring": 2, "show_drafts": false},
   "private": {"is_host": true}
 }
 ```
@@ -389,6 +401,21 @@ HTTP 400 с текстом `User is not host`. Если `num_of_users` мень�
 Если у него есть черновик, `private.pending_tiles` содержит массив клеток
 вида `{"x":1,"y":0,"letter":"Д"}`. Чтобы отозвать все фишки без пропуска
 хода, отправьте `{"action":"place","coordinates":[],"letters":""}`.
+
+При `show_drafts: true` снимок партии содержит `public.pending_tiles`.
+После каждого `place`, включая неполное слово, перемещение и сброс, остальные
+участники получают отдельное событие. Оно заменяет весь черновик текущего
+игрока и не служит ответом на команды получателя.
+
+```json
+{"event":"draft","public":{"current_player":0,"pending_tiles":[{"x":1,"y":0,"letter":"Д"}]}}
+```
+
+Пустой массив снимает черновик. До подтверждения фишки не меняют
+`public.letters` и `public.last_move_tiles`. После смены хода сервер рассылает
+полное состояние. При выключенной настройке поле `public.pending_tiles`
+отсутствует, события `draft` не отправляются. В обоих режимах только автор
+получает ответ на `place` с предварительной оценкой или ошибкой.
 
 Для предварительной оценки отправьте `place` со всеми фишками текущего хода
 

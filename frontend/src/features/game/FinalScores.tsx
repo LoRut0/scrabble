@@ -24,6 +24,7 @@ export function FinalScores({ id, frame }: { id: number; frame: FinalFrame }) {
   useEffect(() => { heading.current?.focus() }, [])
 
   const { players, reason } = frame.result
+  const lastMove = frame.public?.last_move_tiles
   const me = players.find(player => player.id === frame.private.user_id)!
   const { title, Icon } = headings[me.outcome]
   // Use the server's places: a surrendered player may have the highest score.
@@ -33,6 +34,10 @@ export function FinalScores({ id, frame }: { id: number; frame: FinalFrame }) {
       <div className={styles.badge} data-outcome={me.outcome}><Icon size={28} />Игра №{id}</div>
       <h1 ref={heading} tabIndex={-1}>{title}</h1>
       <p>{reasons[reason]}</p>
+      {lastMove && lastMove.length > 0 && (
+        <p>Фишки последнего хода · <strong>{lastMove.toSorted((a, b) => a.y - b.y || a.x - b.x)
+          .map(tile => tile.letter + (tile.joker ? '*' : '')).join(' · ')}</strong></p>
+      )}
       <ol aria-label="Итоги игры" className={styles.standings}>
         {standings.map(player => (
           <li key={player.id} data-leading={player.place === 1}>

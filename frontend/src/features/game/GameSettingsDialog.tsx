@@ -71,6 +71,7 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<ProfileList | null>(null)
   const [selection, setSelection] = useState<number | null>(null)
+  const [showDrafts, setShowDrafts] = useState(false)
   const [editor, setEditor] = useState<'new' | 'edit' | null>(null)
   const [saving, setSaving] = useState(false)
   const [profileError, setProfileError] = useState('')
@@ -171,6 +172,13 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
           {creating ? (
             <>
               <p className={styles.hint}>Настройте поле и правила для одной партии. Выбранный профиль сохранится без изменений.</p>
+              <label className={styles.drafts}>
+                <input type="checkbox" checked={showDrafts} disabled={busy}
+                  onChange={event => setShowDrafts(event.target.checked)} />
+                <span>Показывать черновики всем игрокам
+                  <small>Соперники увидят, как вы ставите, перемещаете и убираете фишки до отправки слова.</small>
+                </span>
+              </label>
               <FieldEditor key={selected.profile_id} initial={selected} token={token} busy={busy} onSavingChange={setSaving}>
                 {(rules, changes) => (
                   <>
@@ -178,7 +186,9 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
                     <div className={styles.actions}>
                       <button className={ui.secondary} onClick={onCancel} disabled={busy}>Отмена</button>
                       <button className={ui.primary} disabled={busy || !rules}
-                        onClick={() => rules && onCreate(changes ? rules : { profile_id: selected.profile_id })}>
+                        onClick={() => rules && onCreate({
+                          ...(changes ? rules : { profile_id: selected.profile_id }), show_drafts: showDrafts,
+                        })}>
                         Создать с этим полем
                       </button>
                     </div>

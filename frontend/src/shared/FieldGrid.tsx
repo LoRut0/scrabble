@@ -8,11 +8,12 @@ type FieldGridProps = {
   enabled: boolean
   onCell: (x: number, y: number) => void
   opening?: ReadonlySet<number>
+  lastMove?: ReadonlySet<number>
   jokerScoring?: JokerScoring
-  tileAt?: (x: number, y: number) => { letter: string; handIndex?: number; joker?: boolean } | undefined
+  tileAt?: (x: number, y: number) => { letter: string; handIndex?: number; joker?: boolean; preview?: boolean } | undefined
 }
 
-export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening, jokerScoring }: FieldGridProps) {
+export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening, lastMove, jokerScoring }: FieldGridProps) {
   const width = prices.length
   const height = prices[0].length
   const [focus, setFocus] = useState<number | null>(null)
@@ -45,15 +46,19 @@ export function FieldGrid({ label, prices, enabled, onCell, tileAt, opening, jok
           const tile = tileAt?.(x, y)
           const info = tile && tileInfo(tile.letter, tile.joker, jokerScoring)
           const pending = tile?.handIndex !== undefined
-          const state = tile ? (pending ? 'pending' : 'placed') : 'empty'
-          const disabled = !enabled || state === 'placed'
+          const state = !tile ? 'empty' : pending ? 'pending' : tile.preview ? 'draft' : 'placed'
+          const disabled = !enabled || state === 'placed' || state === 'draft'
           const isOpeningCell = !tile && opening?.has(i)
+          const isLastMove = state === 'placed' && lastMove?.has(i)
           const title = (info?.label ?? bonus.label) + (isOpeningCell ? ', центр для первого слова' : '')
+            + (isLastMove ? ', прошлый ход' : '')
+            + (tile?.preview ? ', черновик соперника' : '')
             + (pending ? ', переместить или вернуть в руку' : '')
           return (
             <button key={i} type="button" className={styles.cell + ' ' + (tile ? styles.face : styles.bonus)}
               data-x={x} data-y={y} data-state={state} data-bonus={code} data-points={info?.points}
               data-opening={isOpeningCell} data-joker={tile?.joker}
+              data-last-move={isLastMove || undefined}
               data-hand-index={enabled ? tile?.handIndex : undefined}
               tabIndex={i === active && enabled ? 0 : -1} aria-disabled={disabled}
               aria-label={'Столбец ' + (x + 1) + ', ряд ' + (y + 1) + ', ' + title}
