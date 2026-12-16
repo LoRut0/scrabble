@@ -115,17 +115,10 @@ void ScrabbleGame::TilesCheck_()
     // TODO: to redo from here see todo in declaration
     bool horizontal = 1;
     bool vertical = 1;
-    std::vector<int> last_coords = coordinates[0];
-    for (size_t i = 1; i < coordinates.size(); i++) {
-        const auto& tile_coords = coordinates[i];
-        if (tile_coords[0] != last_coords[0])
-            vertical = 0;
-    }
-    last_coords = coordinates[0];
-    for (size_t i = 1; i < coordinates.size(); i++) {
-        const auto& tile_coords = coordinates[i];
-        if (tile_coords[1] != last_coords[1])
-            horizontal = 0;
+    const auto first = coordinates.front();
+    for (const auto cell : coordinates) {
+        vertical = vertical && cell.x == first.x;
+        horizontal = horizontal && cell.y == first.y;
     }
 
     if (!vertical && !horizontal)
@@ -135,10 +128,10 @@ void ScrabbleGame::TilesCheck_()
     for (size_t i = 0; i < coordinates.size(); i++) {
         const auto& tile_coords = coordinates[i];
 
-        if (new_board[tile_coords[0]][tile_coords[1]])
+        if (new_board[tile_coords.x][tile_coords.y])
             throw "Coordinates already occupied by another Tile";
 
-        new_board[tile_coords[0]][tile_coords[1]] = tiles[i];
+        new_board[tile_coords.x][tile_coords.y] = tiles[i];
     }
 
     std::vector<std::u32string> words = GetNewWords_(new_board, coordinates, horizontal);
@@ -260,7 +253,7 @@ int ScrabbleGame::calculate_score_(const std::u32string& word)
     return score;
 }
 
-int ScrabbleGame::TryPlaceTiles(std::vector<std::vector<int>>& coordinates,
+int ScrabbleGame::TryPlaceTiles(std::vector<Coordinate>& coordinates,
     std::vector<char32_t>& tiles)
 {
     state_.score = -1;
@@ -284,8 +277,7 @@ int ScrabbleGame::SubmitWord()
     auto& new_tiles_coordinates = state_.new_tiles_coordinates;
 
     for (size_t i = 0; i < new_tiles.size(); ++i) {
-        const int& tile_x = new_tiles_coordinates[i][0];
-        const int& tile_y = new_tiles_coordinates[i][1];
+        const auto [tile_x, tile_y] = new_tiles_coordinates[i];
         state_.board_letters[tile_x][tile_y] = new_tiles[i];
     }
     return state_.score;
@@ -293,7 +285,7 @@ int ScrabbleGame::SubmitWord()
 
 std::vector<std::u32string> ScrabbleGame::GetNewWords_(
     std::vector<std::vector<std::optional<char32_t>>>& new_board_letters,
-    std::vector<std::vector<int>>& coordinates, const bool& horizontal)
+    std::vector<Coordinate>& coordinates, const bool& horizontal)
 {
     // TODO: may be better to have possibility to place tiles not in a row
     std::vector<std::u32string> words;
@@ -329,11 +321,10 @@ std::vector<std::u32string> ScrabbleGame::GetNewWords_(
 
 std::u32string ScrabbleGame::horizontal_check_(
     std::vector<std::vector<std::optional<char32_t>>>& new_board_letters,
-    std::vector<int>& tile_coords)
+    Coordinate tile_coords)
 {
     std::u32string word;
-    const int& tile_x = tile_coords[0];
-    const int& tile_y = tile_coords[1];
+    const auto [tile_x, tile_y] = tile_coords;
 
     for (int x = tile_x - 1; x >= 0; x--) {
         if (!new_board_letters[x][tile_y])
@@ -352,11 +343,10 @@ std::u32string ScrabbleGame::horizontal_check_(
 
 std::u32string ScrabbleGame::vertical_check_(
     std::vector<std::vector<std::optional<char32_t>>>& new_board_letters,
-    std::vector<int>& tile_coords)
+    Coordinate tile_coords)
 {
     std::u32string word;
-    const int& tile_x = tile_coords[0];
-    const int& tile_y = tile_coords[1];
+    const auto [tile_x, tile_y] = tile_coords;
 
     for (int y = tile_y - 1; y >= 0; y--) {
         if (!new_board_letters[tile_x][y])

@@ -74,7 +74,7 @@ struct GameState {
     JokerScoring joker_scoring;
 
     // Coordinates and assigned tiles in the order sent by the player.
-    std::vector<std::vector<int>> new_tiles_coordinates;
+    std::vector<Coordinate> new_tiles_coordinates;
     std::vector<Tile> new_tiles;
     // A valid all-joker word can score zero. -1 means no valid placement.
     int score = -1;
@@ -100,7 +100,9 @@ struct GameState {
     Letters board_letters;
     Prices board_prices;
     // Only tiles added on the previous turn. Their values live on the board.
-    std::vector<std::vector<int>> last_move_coordinates;
+    std::vector<Coordinate> last_move_coordinates;
+
+    bool IsOnBoard(Coordinate cell) const;
 
     /*
      * @brief fills player's hand with tiles
@@ -168,7 +170,7 @@ class ScrabbleGame {
      * @retval {non-empty} human-readable reason the placement was rejected
      *         (never throws, so callers can report it directly)
      */
-    std::string TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
+    std::string TryPlaceTiles(std::vector<Coordinate> &&coordinates,
                               const std::vector<char32_t> &letters,
                               const std::vector<int> &joker_indices = {});
 
@@ -282,9 +284,8 @@ class ScrabbleGame {
     class BoardPreview;
 
     // Add the word through this tile to the pending score or return an error.
-    std::string ScoreWord_(const BoardPreview &board,
-                           const std::vector<int> &tile, bool horizontal,
-                           int &score) const;
+    std::string ScoreWord_(const BoardPreview &board, Coordinate cell,
+                           bool horizontal, int &score) const;
 };
 
 } // namespace ScrabbleGame

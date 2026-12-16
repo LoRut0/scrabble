@@ -2,6 +2,7 @@
 #include "api/field_json.hpp"
 #include "utils/utils.hpp"
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -13,10 +14,33 @@ using namespace userver;
 
 namespace {
 
-formats::json::ValueBuilder TileJson(int x, int y, const Tile &tile) {
+std::optional<std::vector<Coordinate>>
+ReadCoordinates(const formats::json::Value &value) {
+    if (!value.IsArray())
+        return std::nullopt;
+    std::vector<Coordinate> coordinates;
+    coordinates.reserve(value.GetSize());
+    for (const auto &pair : value) {
+        if (!pair.IsArray() || pair.GetSize() != 2 || !pair[0].IsInt() ||
+            !pair[1].IsInt())
+            return std::nullopt;
+        coordinates.emplace_back(pair[0].As<int>(), pair[1].As<int>());
+    }
+    return coordinates;
+}
+
+formats::json::ValueBuilder CoordinateJson(Coordinate cell) {
     formats::json::ValueBuilder value;
-    value["x"] = x;
-    value["y"] = y;
+    value.Resize(2);
+    value[0] = cell.x;
+    value[1] = cell.y;
+    return value;
+}
+
+formats::json::ValueBuilder TileJson(Coordinate cell, const Tile &tile) {
+    formats::json::ValueBuilder value;
+    value["x"] = cell.x;
+    value["y"] = cell.y;
     value["letter"] = Char32ToUtf8(tile.letter);
     if (tile.joker)
         value["joker"] = true;
@@ -26,9 +50,8 @@ formats::json::ValueBuilder TileJson(int x, int y, const Tile &tile) {
 formats::json::Value LastMoveTilesJson(const GameState &state) {
     formats::json::ValueBuilder tiles;
     tiles.Resize(0);
-    for (const auto &xy : state.last_move_coordinates) {
-        const int x = xy[0], y = xy[1];
-        tiles.PushBack(TileJson(x, y, *state.board_letters[x][y]));
+    for (const auto cell : state.last_move_coordinates) {
+        tiles.PushBack(TileJson(cell, *state.board_letters[cell.x][cell.y]));
     }
     return tiles.ExtractValue();
 }
@@ -37,17 +60,14 @@ formats::json::Value LastMoveTilesJson(const GameState &state) {
 formats::json::Value PendingTilesJson(const GameState &state) {
     formats::json::ValueBuilder tiles;
     tiles.Resize(0);
-    std::set<std::pair<int, int>> seen;
-    for (const auto &xy : state.new_tiles_coordinates) {
-        if (xy.size() != 2 || xy[0] < 0 || xy[1] < 0 ||
-            static_cast<size_t>(xy[0]) >= state.board_letters.size() ||
-            static_cast<size_t>(xy[1]) >= state.board_letters[xy[0]].size() ||
-            state.board_letters[xy[0]][xy[1]] || !seen.emplace(xy[0], xy[1]).second)
+    std::set<Coordinate> seen;
+    for (const auto cell : state.new_tiles_coordinates) {
+        if (!state.IsOnBoard(cell) || state.board_letters[cell.x][cell.y] ||
+            !seen.insert(cell).second)
             return tiles.ExtractValue();
     }
     for (size_t i = 0; i < state.new_tiles.size(); ++i) {
-        const auto &xy = state.new_tiles_coordinates[i];
-        tiles.PushBack(TileJson(xy[0], xy[1], state.new_tiles[i]));
+        tiles.PushBack(TileJson(state.new_tiles_coordinates[i], state.new_tiles[i]));
     }
     return tiles.ExtractValue();
 }
@@ -344,19 +364,18 @@ formats::json::Value GameRoom::public_state_() {
                 << (state.board_letters.empty()
                         ? -1
                         : (int)state.board_letters[0].size());
-    std::vector<std::vector<size_t>> jokers;
+    json_vb["jokers"].Resize(0);
     json_vb["letters"].Resize(state.board_letters.size());
-    for (size_t x = 0; x < state.board_letters.size(); ++x) {
+    for (int x = 0; x < width_; ++x) {
         json_vb["letters"][x].Resize(state.board_letters[x].size());
-        for (size_t y = 0; y < state.board_letters[x].size(); ++y) {
+        for (int y = 0; y < height_; ++y) {
             const auto &tile = state.board_letters[x][y];
             json_vb["letters"][x][y] = tile ? Char32ToUtf8(tile->letter) : " ";
             if (tile && tile->joker)
-                jokers.push_back({x, y});
+                json_vb["jokers"].PushBack(CoordinateJson({x, y}));
         }
         LOG_TRACE() << "public_state_: letters row x=" << x << " done";
     }
-    json_vb["jokers"] = jokers;
     LOG_TRACE() << "public_state_: after letters";
 
     LOG_TRACE() << "public_state_: done";
@@ -387,18 +406,21 @@ formats::json::Value GameRoom::private_state_(int user_id) {
 
 void GameRoom::action_place_(const formats::json::Value &json_msg,
                              PlayerSession &session) {
-    std::vector<std::vector<int>> coordinates =
-        json_msg["coordinates"].As<std::vector<std::vector<int>>>();
+    auto coordinates = ReadCoordinates(json_msg["coordinates"]);
     auto text = json_msg["letters"].As<std::string>();
     const auto letters = utf8str_to_utf32vec_(text);
     const auto joker_indices =
         json_msg["joker_indices"].As<std::vector<int>>(std::vector<int>{});
 
     std::string error;
-    if (coordinates.empty() && letters.empty() && joker_indices.empty())
+    if (!coordinates) {
         game_.ClearPlacement();
-    else
-        error = game_.TryPlaceTiles(std::move(coordinates), letters, joker_indices);
+        error = "Malformed coordinate";
+    } else if (coordinates->empty() && letters.empty() && joker_indices.empty()) {
+        game_.ClearPlacement();
+    } else {
+        error = game_.TryPlaceTiles(std::move(*coordinates), letters, joker_indices);
+    }
 
     // The author receives exactly one reply per command, even for an invalid word.
     if (error.empty()) {

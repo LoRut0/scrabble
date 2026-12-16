@@ -139,25 +139,30 @@ char32_t GameState::DrawTile_() {
     return return_tile;
 }
 
+bool GameState::IsOnBoard(Coordinate cell) const {
+    return cell.x >= 0 && static_cast<size_t>(cell.x) < board_letters.size() &&
+           cell.y >= 0 && static_cast<size_t>(cell.y) < board_letters[cell.x].size();
+}
+
 // All new tiles share one row or column. Keep only that line's pending
 // letters so previews never copy or modify the committed board.
 class ScrabbleGame::BoardPreview {
   public:
-    BoardPreview(const Letters &placed, bool horizontal,
-                 const std::vector<int> &first)
+    BoardPreview(const Letters &placed, bool horizontal, Coordinate first)
         : placed_(placed), horizontal_(horizontal),
-          line_(horizontal ? first[1] : first[0]),
+          line_(horizontal ? first.y : first.x),
           pending_(horizontal ? placed.size() : placed.front().size()) {}
 
-    bool Place(int x, int y, Tile tile) {
-        auto &cell = pending_[horizontal_ ? x : y];
-        if (placed_[x][y] || cell)
+    bool Place(Coordinate cell, Tile tile) {
+        auto &pending = pending_[horizontal_ ? cell.x : cell.y];
+        if (placed_[cell.x][cell.y] || pending)
             return false;
-        cell = tile;
+        pending = tile;
         return true;
     }
 
-    std::optional<Tile> At(int x, int y) const {
+    std::optional<Tile> At(Coordinate cell) const {
+        const auto [x, y] = cell;
         if (horizontal_ && y == line_ && pending_[x])
             return pending_[x];
         if (!horizontal_ && x == line_ && pending_[y])
@@ -179,15 +184,12 @@ std::string ScrabbleGame::TilesCheck_() {
 
     bool horizontal = true;
     bool vertical = true;
-    const auto &first = coordinates.front();
-    for (const auto &tile : coordinates) {
-        if (tile.size() != 2)
-            return "Malformed coordinate";
-        if (tile[0] < 0 || tile[0] >= width() || tile[1] < 0 ||
-            tile[1] >= height())
+    const auto first = coordinates.front();
+    for (const auto cell : coordinates) {
+        if (!state_.IsOnBoard(cell))
             return "Coordinates out of board";
-        horizontal = horizontal && tile[1] == first[1];
-        vertical = vertical && tile[0] == first[0];
+        horizontal = horizontal && cell.y == first.y;
+        vertical = vertical && cell.x == first.x;
     }
     if (!vertical && !horizontal)
         return "Tiles are not in line";
@@ -195,26 +197,25 @@ std::string ScrabbleGame::TilesCheck_() {
     const auto &placed = state_.board_letters;
     BoardPreview board(placed, horizontal, first);
     for (size_t i = 0; i < coordinates.size(); ++i) {
-        const auto &tile = coordinates[i];
-        if (!board.Place(tile[0], tile[1], state_.new_tiles[i]))
+        if (!board.Place(coordinates[i], state_.new_tiles[i]))
             return "Coordinates already occupied by another Tile";
     }
 
     const auto has_gaps = [&] {
         // The client can send the tiles in any order.
-        const int axis = horizontal ? 0 : 1;
-        int start = first[axis];
+        int start = horizontal ? first.x : first.y;
         int end = start;
-        for (const auto &tile : coordinates) {
-            start = std::min(start, tile[axis]);
-            end = std::max(end, tile[axis]);
+        for (const auto cell : coordinates) {
+            const int position = horizontal ? cell.x : cell.y;
+            start = std::min(start, position);
+            end = std::max(end, position);
         }
 
         // An existing letter can fill the space between two new tiles.
         for (int position = start; position <= end; ++position) {
-            const int x = horizontal ? position : first[0];
-            const int y = horizontal ? first[1] : position;
-            if (!board.At(x, y))
+            const auto cell = horizontal ? Coordinate{position, first.y}
+                                         : Coordinate{first.x, position};
+            if (!board.At(cell))
                 return true;
         }
         return false;
@@ -223,16 +224,15 @@ std::string ScrabbleGame::TilesCheck_() {
         return "Tiles have gaps";
 
     // Only committed tiles can connect the new word to the board.
-    const auto touches_board = [&](const auto &tile) {
-        const int x = tile[0];
-        const int y = tile[1];
+    const auto touches_board = [&](Coordinate cell) {
+        const auto [x, y] = cell;
         return (x > 0 && placed[x - 1][y]) ||
                (x + 1 < width() && placed[x + 1][y]) ||
                (y > 0 && placed[x][y - 1]) ||
                (y + 1 < height() && placed[x][y + 1]);
     };
-    const auto in_center = [this](const auto &tile) {
-        return IsMiddleIndex(tile[0], width()) && IsMiddleIndex(tile[1], height());
+    const auto in_center = [this](Coordinate cell) {
+        return IsMiddleIndex(cell.x, width()) && IsMiddleIndex(cell.y, height());
     };
 
     if (coordinates.size() == 1) {
@@ -249,8 +249,8 @@ std::string ScrabbleGame::TilesCheck_() {
     int score = 0;
     if (auto error = ScoreWord_(board, first, horizontal, score); !error.empty())
         return error;
-    for (const auto &tile : coordinates) {
-        if (auto error = ScoreWord_(board, tile, !horizontal, score);
+    for (const auto cell : coordinates) {
+        if (auto error = ScoreWord_(board, cell, !horizontal, score);
             !error.empty())
             return error;
     }
@@ -262,14 +262,12 @@ std::string ScrabbleGame::TilesCheck_() {
     return {};
 }
 
-std::string ScrabbleGame::ScoreWord_(const BoardPreview &board,
-                                     const std::vector<int> &tile,
+std::string ScrabbleGame::ScoreWord_(const BoardPreview &board, Coordinate cell,
                                      bool horizontal, int &score) const {
     const int dx = horizontal ? 1 : 0;
     const int dy = horizontal ? 0 : 1;
-    int x = tile[0];
-    int y = tile[1];
-    while (x >= dx && y >= dy && board.At(x - dx, y - dy)) {
+    auto [x, y] = cell;
+    while (x >= dx && y >= dy && board.At({x - dx, y - dy})) {
         x -= dx;
         y -= dy;
     }
@@ -279,12 +277,12 @@ std::string ScrabbleGame::ScoreWord_(const BoardPreview &board,
     int multiplier = 1;
     constexpr int max_score = std::numeric_limits<int>::max();
     for (; x < width() && y < height(); x += dx, y += dy) {
-        const auto cell = board.At(x, y);
-        if (!cell)
+        const auto tile = board.At({x, y});
+        if (!tile)
             break;
-        word.push_back(cell->letter);
-        const bool zero_joker = cell->joker && state_.joker_scoring == JokerScoring::Zero;
-        int points = zero_joker ? 0 : LetterPoints(cell->letter);
+        word.push_back(tile->letter);
+        const bool zero_joker = tile->joker && state_.joker_scoring == JokerScoring::Zero;
+        int points = zero_joker ? 0 : LetterPoints(tile->letter);
         // Only a tile added by this move activates its square's bonus.
         const auto bonus = state_.board_letters[x][y]
                                ? Bonus::None
@@ -320,7 +318,7 @@ std::string ScrabbleGame::ScoreWord_(const BoardPreview &board,
 }
 
 std::string
-ScrabbleGame::TryPlaceTiles(std::vector<std::vector<int>> &&coordinates,
+ScrabbleGame::TryPlaceTiles(std::vector<Coordinate> &&coordinates,
                             const std::vector<char32_t> &letters,
                             const std::vector<int> &joker_indices) {
     if (state_.end_reason)
@@ -381,9 +379,8 @@ int ScrabbleGame::SubmitWord() {
     }
 
     for (size_t i = 0; i < new_tiles.size(); ++i) {
-        const int &tile_x = new_tiles_coordinates[i][0];
-        const int &tile_y = new_tiles_coordinates[i][1];
-        state_.board_letters[tile_x][tile_y] = new_tiles[i];
+        const auto [x, y] = new_tiles_coordinates[i];
+        state_.board_letters[x][y] = new_tiles[i];
     }
 
     const int score = state_.score;

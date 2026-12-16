@@ -11,7 +11,7 @@ using Game = ScrabbleGame::ScrabbleGame;
 using ScrabbleGame::EndReason;
 using ScrabbleGame::JokerScoring;
 using ScrabbleGame::Prices;
-using Coordinates = std::vector<std::vector<int>>;
+using Coordinates = std::vector<ScrabbleGame::Coordinate>;
 
 void Expect(bool condition, const char *message) {
     if (!condition)
@@ -446,7 +446,6 @@ void TestInvalidMoves() {
     reject({}, 0, "No tiles to place");
     reject({{0, 0}}, 1, "No word formed");
     reject({{0, 0}, {1, 0}}, 1, "Coordinates and tiles count mismatch");
-    reject({{0}, {1, 0}}, 2, "Malformed coordinate");
     reject({{0, 0}, {0, 0}}, 2, "Coordinates already occupied by another Tile");
     reject({{0, 0}, {1, 1}}, 2, "Tiles are not in line");
     reject({{0, 0}, {2, 0}}, 2, "Tiles have gaps");

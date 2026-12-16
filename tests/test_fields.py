@@ -247,6 +247,13 @@ async def test_live_drafts_are_shared_only_on_the_board(player, register_player,
         assert current['public']['letters'][8][7] == ' '
         assert set(current['private']) == {'user_id', 'hand'}
         await edit([], '', [])
+        await edit([[8, 7]], letter, draft, 'No word formed')
+        for cell in ([], [7], [7, 7, 0], [7, '7'], None):
+            await edit([cell], letter, [], 'Malformed coordinate')
+        await host.send(json.dumps({'action': 'state'}))
+        cleared = await receive(host)
+        assert cleared['private']['pending_score'] == -1
+        assert 'pending_tiles' not in cleared['private']
         await edit([[7, 7], [7, 7]], ''.join(hand[:2]).replace('*', 'А'), [],
                    'Coordinates already occupied by another Tile')
         await edit([[8, 7]], letter, draft, 'No word formed')

@@ -25,7 +25,7 @@ int main()
         std::wcin >> coord_len;
         assert(coord_len > 0);
 
-        std::vector<std::vector<int>> coords;
+        std::vector<ScrabbleGame::Coordinate> coords;
         std::vector<char32_t> letters;
 
         for (int i = 0; i < coord_len; ++i) {

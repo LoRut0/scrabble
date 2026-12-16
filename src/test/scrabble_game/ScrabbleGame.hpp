@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../game/Field.hpp"
+
 #ifdef DEBUG
 #include <iostream>
 #endif
@@ -69,7 +71,7 @@ public:
     const unsigned long TILES_MAX_IN_HAND;
 
     // coordinates of new_tiles in same order
-    std::vector<std::vector<int>> new_tiles_coordinates;
+    std::vector<Coordinate> new_tiles_coordinates;
     // new_letters that player tries to place
     std::vector<char32_t> new_letters;
     /*
@@ -161,7 +163,7 @@ public:
      *
      * @throws {char*} error
      */
-    int TryPlaceTiles(std::vector<std::vector<int>>& coordinates,
+    int TryPlaceTiles(std::vector<Coordinate>& coordinates,
         std::vector<char32_t>& tiles);
 
     /*
@@ -208,7 +210,7 @@ private:
      */
     std::vector<std::u32string>
     GetNewWords_(std::vector<std::vector<std::optional<char32_t>>>& new_board_letters,
-        std::vector<std::vector<int>>& coordinates,
+        std::vector<Coordinate>& coordinates,
         const bool& horizontal);
 
     /*
@@ -222,7 +224,7 @@ private:
      */
     std::u32string
     horizontal_check_(std::vector<std::vector<std::optional<char32_t>>>& new_board_letters,
-        std::vector<int>& tile_coords);
+        Coordinate tile_coords);
 
     /*
      * @brief gathers word that were formed by one tile, which belongs to tiles
@@ -235,7 +237,7 @@ private:
      */
     std::u32string
     vertical_check_(std::vector<std::vector<std::optional<char32_t>>>& new_board_letters,
-        std::vector<int>& tile_coords);
+        Coordinate tile_coords);
 
     /*
      * @brief calculates value of word
