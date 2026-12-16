@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Pencil, Plus, Star, Trash2, X } from 'lucide-react'
 import {
-  errorText, gameProfiles, MAX_PROFILES, messageFor, PROFILE_NAME_LIMIT,
-  type GameSettings, type ProfileAction, type ProfileList,
+  dictionaries, errorText, gameProfiles, MAX_PROFILES, messageFor, PROFILE_NAME_LIMIT,
+  type DictionaryList, type GameSettings, type ProfileAction, type ProfileList,
 } from '../../shared/api'
 import { FieldGrid } from '../../shared/FieldGrid'
 import { jokerScoringLabels } from '../../shared/field'
@@ -72,6 +72,8 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
   const [list, setList] = useState<ProfileList | null>(null)
   const [selection, setSelection] = useState<number | null>(null)
   const [showDrafts, setShowDrafts] = useState(false)
+  const [books, setBooks] = useState<DictionaryList>([])
+  const [dictionaryId, setDictionaryId] = useState(0)
   const [editor, setEditor] = useState<'new' | 'edit' | null>(null)
   const [saving, setSaving] = useState(false)
   const [profileError, setProfileError] = useState('')
@@ -94,11 +96,18 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
     const controller = new AbortController()
     const { signal } = controller
     setProfileError('')
-    gameProfiles(token, { action: 'list-profiles' }, signal)
-      .then(data => { if (!signal.aborted) setList(data) })
+    Promise.all([
+      gameProfiles(token, { action: 'list-profiles' }, signal),
+      creating ? dictionaries(token, { action: 'list-dictionaries' }, signal) : null,
+    ])
+      .then(([data, personal]) => {
+        if (signal.aborted) return
+        setList(data)
+        setBooks(personal?.dictionaries ?? [])
+      })
       .catch(reason => { if (!signal.aborted) setProfileError(errorText(reason)) })
     return () => controller.abort()
-  }, [token, revision])
+  }, [token, revision, creating])
 
   function showEditor(next: typeof editor) {
     setProfileError('')
@@ -160,7 +169,17 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
                 ))}
               </select>
             </label>
-            {!creating && (
+            {creating ? (
+              <label className={styles.label}>Словарь
+                <select value={dictionaryId} disabled={busy}
+                  onChange={event => setDictionaryId(Number(event.target.value))}>
+                  <option value={0}>Стандартный · OpenCorpora</option>
+                  {books.map(item => (
+                    <option key={item.dictionary_id} value={item.dictionary_id}>Личный · {item.name}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
               <button className={ui.secondary + ' ' + styles.favorite}
                 disabled={busy || favorite} aria-pressed={favorite}
                 onClick={() => update({ action: 'favorite-profile', profile_id: selected.profile_id })}>
@@ -171,7 +190,9 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
           </div>
           {creating ? (
             <>
-              <p className={styles.hint}>Настройте поле и правила для одной партии. Выбранный профиль сохранится без изменений.</p>
+              <p className={styles.hint}>Настройки действуют только в этой партии. {dictionaryId
+                ? 'Все игроки увидят название словаря и будут играть по его правилам.'
+                : 'Свой набор слов можно создать в разделе «Словарь».'}</p>
               <label className={styles.drafts}>
                 <input type="checkbox" checked={showDrafts} disabled={busy}
                   onChange={event => setShowDrafts(event.target.checked)} />
@@ -188,6 +209,7 @@ export function GameSettingsDialog({ mode, token, busy: creatingRoom, error, onC
                       <button className={ui.primary} disabled={busy || !rules}
                         onClick={() => rules && onCreate({
                           ...(changes ? rules : { profile_id: selected.profile_id }), show_drafts: showDrafts,
+                          ...(dictionaryId && { dictionary_id: dictionaryId }),
                         })}>
                         Создать с этим полем
                       </button>

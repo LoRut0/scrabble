@@ -122,6 +122,8 @@ class LoginHandler final : public server::handlers::HttpHandlerBase {
                                       std::string &raw_token) const;
 };
 
+struct GameDictionary;
+
 class GameHandler final : public server::handlers::HttpHandlerBase {
   public:
     // `kName` is used as the component name in static config
@@ -141,7 +143,9 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
     enum class GameAction {
         join, create, create_helper_field, end, start, list,
         list_profiles, save_profile, favorite_profile, delete_profile,
-        list_board_templates, save_board_template, delete_board_template
+        list_board_templates, save_board_template, delete_board_template,
+        search_dictionary, list_dictionaries, get_dictionary,
+        save_dictionary, set_dictionary_word, set_dictionary_rules, delete_dictionary
     };
     GameAction from_string_GameAction(const std::string &str) const;
 
@@ -153,7 +157,7 @@ class GameHandler final : public server::handlers::HttpHandlerBase {
     std::string create_game_(server::http::HttpRequest &request,
                              const ScrabbleGame::RoomPlayer &host,
                              ScrabbleGame::GameSettings settings,
-                             bool show_drafts) const;
+                             bool show_drafts, GameDictionary dictionary) const;
     /*
      * @brief adds user to game players
      * @param {"token"} user token

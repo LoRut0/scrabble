@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS board_templates (
     UNIQUE (user_id, name)
 );
 
+-- Фильтры и отдельные правки слов обновляются независимо.
+CREATE TABLE IF NOT EXISTS custom_dictionaries (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+    modifiers_json TEXT NOT NULL DEFAULT '{}',
+    rules_json     TEXT NOT NULL DEFAULT '{}',
+    UNIQUE (user_id, name)
+);
+
 -- Партия хранит собственную копию настроек в памяти сервера.
 CREATE TABLE IF NOT EXISTS games (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -30,6 +30,7 @@
 | Настройка поля и бонусов | [стандартная раскладка](/Users/lorut0/git/scrabble/src/game/Field.cpp), [редактор](/Users/lorut0/git/scrabble/frontend/src/features/game/FieldEditor.tsx), [общая сетка](/Users/lorut0/git/scrabble/frontend/src/shared/FieldGrid.tsx) |
 | Профили настроек игры | [GameProfiles](/Users/lorut0/git/scrabble/src/api/game_profiles.cpp), [проверка поля](/Users/lorut0/git/scrabble/src/api/field_json.cpp), [выбор и редактирование](/Users/lorut0/git/scrabble/frontend/src/features/game/GameSettingsDialog.tsx) |
 | Словарь OpenCorpora | [импорт и проверка](/Users/lorut0/git/scrabble/dictionary/README.md), [импортёр](/Users/lorut0/git/scrabble/dictionary/import_opencorpora.py), [схема](/Users/lorut0/git/scrabble/sqlite/dictionary.sql), [C++ API](/Users/lorut0/git/scrabble/src/dictionary/Dictionary.hpp) |
+| Поиск и личные словари | [обработчики](/Users/lorut0/git/scrabble/src/api/custom_dictionaries.cpp), [страница словаря](/Users/lorut0/git/scrabble/frontend/src/pages/DictionaryPage.tsx), [проверки](/Users/lorut0/git/scrabble/tests/test_dictionaries.py) |
 | Страницы и оформление | [React Router](/Users/lorut0/git/scrabble/frontend/src/app/App.tsx), [страницы и CSS Modules](/Users/lorut0/git/scrabble/frontend/src/pages), [игровая комната](/Users/lorut0/git/scrabble/frontend/src/pages/GameRoomPage.tsx), [состояние хода](/Users/lorut0/git/scrabble/frontend/src/features/game/gameReducer.ts) |
 | Сборка, сеть и данные | [compose.yaml](/Users/lorut0/git/scrabble/compose.yaml), [Dockerfile](/Users/lorut0/git/scrabble/docker/Dockerfile), [nginx.conf](/Users/lorut0/git/scrabble/docker/nginx.conf), [инициализация SQLite](/Users/lorut0/git/scrabble/docker/sql_create_table.sh) |
 
@@ -102,7 +103,7 @@ SCRABBLE_PORT=18080 docker compose -p scrabble-check down
 игрока и проверь итоговый счёт в обоих профилях.
 
 - Для старта нужны все участники, по умолчанию двое. Обнови страницу во время хода, затем выйди и войди через список игр. Проверь сохранность поля, фишек и очереди хода. Завершение комнаты создателем и создание им новой комнаты закрывают старые соединения.
-- Docker импортирует OpenCorpora при сборке, данные в [каталоге словаря](/Users/lorut0/git/scrabble/dictionary/data) исключены из Git. `GameHandler` загружает словарь при старте из `dictionary-path`. Все комнаты используют общий кэш и стандартный `WordChecker`.
+- Docker импортирует OpenCorpora при сборке, данные в [каталоге словаря](/Users/lorut0/git/scrabble/dictionary/data) исключены из Git. `GameHandler` загружает словарь при старте из `dictionary-path`. Поиск и комнаты используют общий кэш. В `create` можно передать `dictionary_id` вместе с профилем или разовыми настройками. В таблице `custom_dictionaries` фильтры хранятся в `rules_json`, правки слов в `modifiers_json`. При старте Docker добавляет недостающую колонку фильтров. Действие `set-dictionary-rules` сохраняет режим, части речи и исключённые категории. При поиске с `dictionary_id` поле `status` описывает стандартную игру, `allowed` учитывает фильтры и правки владельца. Комната фиксирует их в своём `WordChecker` при создании. В списке и по WebSocket публикуется только название личного словаря.
 
 ## Контекст для следующей сессии
 

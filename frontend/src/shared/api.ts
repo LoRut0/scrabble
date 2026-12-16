@@ -14,6 +14,7 @@ const room = z.object({
   hand_size: handSizeSchema,
   joker_scoring: jokerScoringSchema,
   show_drafts: z.boolean().default(false),
+  dictionary_name: z.string().min(1).optional(),
 }).refine(fitsBag)
 const roomList = z.union([
   z.object({ game_info_list: z.array(room) }),
@@ -86,6 +87,76 @@ export type BoardTemplateChange =
 
 export const gameId = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().positive())
 
+export const MAX_DICTIONARIES = 20
+export const MAX_MODIFIERS = 1000
+export const dictionaryCategories = {
+  Name: 'Имена',
+  Surn: 'Фамилии',
+  Patr: 'Отчества',
+  Geox: 'Географические названия',
+  Orgn: 'Организации',
+  Trad: 'Торговые марки',
+  Abbr: 'Аббревиатуры',
+  Init: 'Инициалы',
+  Erro: 'Опечатки',
+  Dist: 'Искажённые слова',
+  Hypo: 'Гипотетические формы',
+} as const
+export type DictionaryCategory = keyof typeof dictionaryCategories
+export const categoryCodes = Object.keys(dictionaryCategories) as DictionaryCategory[]
+export const partsOfSpeech = {
+  NOUN: 'Существительные',
+  ADJF: 'Полные прилагательные',
+  ADJS: 'Краткие прилагательные',
+  COMP: 'Сравнительная степень',
+  VERB: 'Личные формы глаголов',
+  INFN: 'Инфинитивы',
+  PRTF: 'Полные причастия',
+  PRTS: 'Краткие причастия',
+  GRND: 'Деепричастия',
+  NUMR: 'Числительные',
+  ADVB: 'Наречия',
+  NPRO: 'Местоимения-существительные',
+  PRED: 'Предикативы',
+  PREP: 'Предлоги',
+  CONJ: 'Союзы',
+  PRCL: 'Частицы',
+  INTJ: 'Междометия',
+} as const
+export type PartOfSpeech = keyof typeof partsOfSpeech
+export const partCodes = Object.keys(partsOfSpeech) as PartOfSpeech[]
+const uniqueTags = (tags: string[]) => tags.length === new Set(tags).size
+const dictionaryRules = z.object({
+  mode: z.enum(['all', 'erudit', 'custom']),
+  parts_of_speech: z.array(z.enum(partCodes)).refine(uniqueTags),
+  exclude: z.array(z.enum(categoryCodes)).refine(uniqueTags),
+}).refine(rules => (rules.mode === 'custom') === (rules.parts_of_speech.length > 0))
+export type DictionaryRules = z.infer<typeof dictionaryRules>
+export const defaultDictionaryRules: DictionaryRules = { mode: 'all', parts_of_speech: [], exclude: categoryCodes }
+const dictionaryId = z.int().positive()
+const dictionaryWord = z.string().regex(/^[а-я]{2,15}$/)
+const dictionaryModifiers = z.record(dictionaryWord, z.boolean())
+const dictionaryList = z.object({
+  dictionaries: z.array(z.object({ dictionary_id: dictionaryId, name: z.string().min(1) })).max(MAX_DICTIONARIES),
+  saved_dictionary_id: dictionaryId.optional(),
+}).refine(({ dictionaries, saved_dictionary_id }) => {
+  const ids = new Set(dictionaries.map(item => item.dictionary_id))
+  return ids.size === dictionaries.length && (saved_dictionary_id === undefined || ids.has(saved_dictionary_id))
+})
+const dictionarySearch = z.object({
+  word: dictionaryWord,
+  status: z.enum(['allowed', 'excluded', 'unknown']),
+  matches: z.array(dictionaryWord),
+  dictionary_id: dictionaryId.optional(),
+  allowed: z.boolean().optional(),
+})
+export type DictionaryList = z.infer<typeof dictionaryList>['dictionaries']
+export type DictionaryResult = z.infer<typeof dictionarySearch>
+export type DictionaryAction =
+  | { action: 'list-dictionaries' }
+  | { action: 'save-dictionary'; dictionary_id?: number; name: string }
+  | { action: 'delete-dictionary'; dictionary_id: number }
+
 const messages: Record<string, string> = {
   'invalid email or nick': 'Проверьте почту и никнейм. Никнейм должен содержать от 3 до 32 латинских букв, цифр или знаков _ . -',
   NicknameExists: 'Этот никнейм уже занят.',
@@ -117,6 +188,15 @@ const messages: Record<string, string> = {
   'Template not found': 'Шаблон больше недоступен. Закройте и снова откройте список шаблонов.',
   'Template name already exists': 'У вас уже есть шаблон с таким названием.',
   'Template limit reached': `Можно сохранить до ${MAX_BOARD_TEMPLATES} шаблонов поля.`,
+  'Invalid dictionary name': 'Укажите название от 1 до 40 символов без управляющих знаков.',
+  'Invalid dictionary id': 'Выберите словарь из списка.',
+  'Dictionary not found': 'Словарь недоступен. Обновите список словарей.',
+  'Dictionary name already exists': 'У вас уже есть словарь с таким названием.',
+  'Dictionary limit reached': `Можно создать до ${MAX_DICTIONARIES} словарей.`,
+  'Invalid dictionary word': 'Введите от 2 до 15 русских букв без пробелов.',
+  'Invalid dictionary modifier': 'Выберите действие для слова.',
+  'Invalid dictionary rules': 'Проверьте настройки фильтров словаря.',
+  'Dictionary word limit reached': `В одном словаре можно изменить до ${MAX_MODIFIERS} слов.`,
   'Not your move': 'Сейчас ход соперника.',
   'Game has not started': 'Игра ещё не началась.',
   'Already surrendered': 'Вы уже сдались. Можно продолжить наблюдать за игрой.',
@@ -219,7 +299,40 @@ export async function gameProfiles(token: string, request: ProfileAction | { act
   return result
 }
 
-export type GameSettings = { show_drafts?: boolean } & (
+export async function dictionaries(token: string, request: DictionaryAction, signal?: AbortSignal) {
+  const result = dictionaryList.parse(JSON.parse(await post('/game', { ...request, token }, signal)))
+  if (request.action === 'save-dictionary' && (result.saved_dictionary_id === undefined ||
+      (request.dictionary_id !== undefined && result.saved_dictionary_id !== request.dictionary_id))) {
+    throw new Error('В ответе сервера отсутствует корректный номер сохранённого словаря.')
+  }
+  return result
+}
+
+export async function getDictionary(token: string, id: number, signal?: AbortSignal) {
+  const data = await post('/game', { action: 'get-dictionary', dictionary_id: id, token }, signal)
+  return z.object({
+    dictionary_id: z.literal(id), modifiers: dictionaryModifiers, rules: dictionaryRules,
+  }).parse(JSON.parse(data))
+}
+
+export async function setDictionaryRules(token: string, id: number, rules: DictionaryRules) {
+  const data = await post('/game', { action: 'set-dictionary-rules', dictionary_id: id, rules, token })
+  return z.object({ dictionary_id: z.literal(id), rules: dictionaryRules }).parse(JSON.parse(data)).rules
+}
+
+export async function setDictionaryWord(token: string, id: number, word: string, allowed: boolean | null) {
+  const data = await post('/game', { action: 'set-dictionary-word', dictionary_id: id, word, allowed, token })
+  return z.object({ dictionary_id: z.literal(id), modifiers: dictionaryModifiers }).parse(JSON.parse(data)).modifiers
+}
+
+export async function searchDictionary(token: string, word: string, signal: AbortSignal, id?: number) {
+  const data = await post('/game', { action: 'search-dictionary', word, token, dictionary_id: id }, signal)
+  return dictionarySearch.refine(result =>
+    result.dictionary_id === id && (result.allowed !== undefined) === (id !== undefined),
+  ).parse(JSON.parse(data))
+}
+
+export type GameSettings = { show_drafts?: boolean; dictionary_id?: number } & (
   | ({ profile_id: number } & Partial<Record<keyof GameRules, never>>)
   | (Partial<GameRules> & { profile_id?: never })
 )

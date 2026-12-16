@@ -109,6 +109,7 @@ export function GamesPage({ session, onLogout }: { session: Session; onLogout: (
                 <span><Layers size={15} />Фишек на руке · {room.hand_size}</span>
                 <span>Джокер · {jokerScoringLabels[room.joker_scoring]}</span>
                 {room.show_drafts && <span>Открытые черновики</span>}
+                {room.dictionary_name && <span>Словарь хозяина · {room.dictionary_name}</span>}
               </div>
               <div className={styles.actions}>
                 {room.host_user_name === session.nick && (

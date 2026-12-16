@@ -1,5 +1,6 @@
 #include "http_handlers.hpp"
 #include "board_templates.hpp"
+#include "custom_dictionaries.hpp"
 #include "field_json.hpp"
 #include "game_profiles.hpp"
 #include "profile.hpp"
@@ -458,6 +459,20 @@ GameHandler::from_string_GameAction(const std::string &str) const {
         return GameAction::save_board_template;
     } else if (str == "delete-board-template") {
         return GameAction::delete_board_template;
+    } else if (str == "search-dictionary") {
+        return GameAction::search_dictionary;
+    } else if (str == "list-dictionaries") {
+        return GameAction::list_dictionaries;
+    } else if (str == "get-dictionary") {
+        return GameAction::get_dictionary;
+    } else if (str == "save-dictionary") {
+        return GameAction::save_dictionary;
+    } else if (str == "set-dictionary-word") {
+        return GameAction::set_dictionary_word;
+    } else if (str == "set-dictionary-rules") {
+        return GameAction::set_dictionary_rules;
+    } else if (str == "delete-dictionary") {
+        return GameAction::delete_dictionary;
     } else if (str == "list") {
         return GameAction::list;
     }
@@ -496,9 +511,10 @@ GameHandler::GameHandler(const components::ComponentConfig &config,
 std::string GameHandler::create_game_(server::http::HttpRequest &request,
                                       const ScrabbleGame::RoomPlayer &host,
                                       ScrabbleGame::GameSettings settings,
-                                      bool show_drafts) const {
+                                      bool show_drafts,
+                                      GameDictionary dictionary) const {
     const int user_id = host.id;
-    ScrabbleGame::ScrabbleGame game(word_checker_, std::move(settings));
+    ScrabbleGame::ScrabbleGame game(std::move(dictionary.checker), std::move(settings));
     LOG_DEBUG() << "create_game_: before select";
     // deleting game if already exists
     storages::sqlite::ResultSet select_result =
@@ -539,7 +555,8 @@ std::string GameHandler::create_game_(server::http::HttpRequest &request,
             rooms->remove_room(new_game_id);
     };
     game_storage_client_->new_room(std::make_shared<ScrabbleGame::GameRoom>(
-        new_game_id, host, std::move(game), show_drafts, std::move(on_close)));
+        new_game_id, host, std::move(game), show_drafts, std::move(dictionary.name),
+        std::move(on_close)));
     LOG_DEBUG() << "create_game_: done";
 
     request.SetResponseStatus(server::http::HttpStatus::OK);
@@ -658,6 +675,8 @@ std::string GameHandler::list_games_(server::http::HttpRequest &request) const {
         vb_game_info["hand_size"] = room->hand_size();
         vb_game_info["joker_scoring"] = room->joker_scoring();
         vb_game_info["show_drafts"] = room->show_drafts();
+        if (!room->dictionary_name().empty())
+            vb_game_info["dictionary_name"] = room->dictionary_name();
         json_vb["game_info_list"].PushBack(std::move(vb_game_info));
     }
 
@@ -683,6 +702,7 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
 
     const GameProfiles profiles{sqlite_client_, player.id};
     const BoardTemplates boards{sqlite_client_, player.id};
+    const CustomDictionaries dictionaries{sqlite_client_, player.id, word_checker_};
     const auto respond = [&request](const formats::json::Value &value) {
         request.GetHttpResponse().SetContentType(
             userver::http::content_type::kApplicationJson);
@@ -696,7 +716,7 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
             throw server::handlers::ClientError{
                 server::handlers::ExternalBody{"Invalid draft visibility"}};
         return create_game_(request, player, profiles.ForGame(json),
-                            visibility.As<bool>(false));
+                            visibility.As<bool>(false), dictionaries.ForGame(json));
     }
     case GameAction::create_helper_field:
         return respond(FieldJson(ReadDefaultField(json)).ExtractValue());
@@ -717,6 +737,21 @@ GameHandler::HandleRequest(server::http::HttpRequest &request,
     case GameAction::delete_board_template:
         boards.Delete(json);
         return respond(boards.List());
+    case GameAction::search_dictionary:
+        return respond(dictionaries.Search(json));
+    case GameAction::list_dictionaries:
+        return respond(dictionaries.List());
+    case GameAction::get_dictionary:
+        return respond(dictionaries.Get(json));
+    case GameAction::save_dictionary:
+        return respond(dictionaries.List(dictionaries.Save(json)));
+    case GameAction::set_dictionary_word:
+        return respond(dictionaries.SetWord(json));
+    case GameAction::set_dictionary_rules:
+        return respond(dictionaries.SetRules(json));
+    case GameAction::delete_dictionary:
+        dictionaries.Delete(json);
+        return respond(dictionaries.List());
     case GameAction::join:
         return join_game_(request, player);
     case GameAction::start:

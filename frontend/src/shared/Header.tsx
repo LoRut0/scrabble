@@ -1,5 +1,5 @@
-import { ArrowLeft, LogOut, UserRound } from 'lucide-react'
-import { Link } from 'react-router'
+import { ArrowLeft, BookOpen, LogOut, UserRound } from 'lucide-react'
+import { Link, NavLink } from 'react-router'
 import styles from './Header.module.css'
 
 export function Brand() {
@@ -18,6 +18,9 @@ export function Header({ nick, back, onLogout }: HeaderProps) {
       <nav className={styles.nav} aria-label="Основная навигация">
         <Link to="/games" className={styles.home}><Brand /></Link>
         {back && <Link to="/games" className={styles.back}><ArrowLeft size={18} />К играм</Link>}
+        <NavLink to="/dictionary" className={styles.book} aria-label="Словарь" title="Словарь">
+          <BookOpen size={18} /><span>Словарь</span>
+        </NavLink>
         <Link to="/profile" className={styles.profile} title={nick}>
           <UserRound size={18} />
           <span>{nick}</span>

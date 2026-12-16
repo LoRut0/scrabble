@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -30,6 +31,13 @@ struct Rules {
 
 enum class Verdict { Allowed, Invalid, Unknown, Disallowed };
 
+struct SearchResult {
+    std::u32string word;
+    Verdict verdict = Verdict::Invalid;
+    std::vector<std::u32string> matches;
+    bool passes_filters = false;
+};
+
 // Construction reads a snapshot and closes SQLite. Copies share its data.
 class Dictionary {
   public:
@@ -47,12 +55,30 @@ class Dictionary {
 class WordChecker {
   public:
     explicit WordChecker(Dictionary dictionary, const Rules &rules = {});
+    // Reuse the loaded OpenCorpora data with a fresh set of game rules.
+    [[nodiscard]] WordChecker WithRules(const Rules &rules) const;
+    // The editor and game share the same spelling and length rules.
+    [[nodiscard]] std::u32string CanonicalWord(std::u32string_view word) const;
+    // Preview the editor's morphological filters alongside the standard verdict.
+    [[nodiscard]] SearchResult
+    Search(std::u32string_view word, std::size_t limit,
+           const std::optional<Rules> &filters = std::nullopt) const;
+    [[nodiscard]] std::vector<std::u32string>
+    Completions(std::u32string_view prefix, std::size_t limit) const;
+    void SetException(std::u32string_view word, bool allowed);
     [[nodiscard]] Verdict Check(std::u32string_view word) const;
     [[nodiscard]] bool operator()(std::u32string_view word) const {
         return Check(word) == Verdict::Allowed;
     }
 
   private:
+    bool IsValidLength(std::size_t length) const;
+    std::optional<std::u16string>
+    ValidateAndNormalize(std::u32string_view word) const;
+    Verdict CheckKey(const std::u16string &key) const;
+    std::vector<std::u32string>
+    CompletionsForKey(std::u16string_view key, std::size_t limit) const;
+
     Dictionary dictionary_;
     bool fold_yo_;
     std::size_t min_length_;

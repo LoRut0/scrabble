@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useParams, useSearchParams } from 'react-router'
 import { AuthPage } from '../pages/AuthPage'
 import { GamesPage } from '../pages/GamesPage'
+import { DictionaryPage } from '../pages/DictionaryPage'
 import { ProfilePage } from '../pages/ProfilePage'
 import { GameRoomPage } from '../pages/GameRoomPage'
 import { gameId, type Session } from '../shared/api'
@@ -59,6 +60,7 @@ export function App() {
         <>
           <Route path="/games" element={<GamesPage key={session.token} session={session} onLogout={logout} />} />
           <Route path="/games/:id" element={<RoomRoute session={session} />} />
+          <Route path="/dictionary" element={<DictionaryPage key={session.token} session={session} onLogout={logout} />} />
           <Route path="/profile" element={
             <ProfilePage key={session.token} session={session} onSession={login} onLogout={logout} />
           } />

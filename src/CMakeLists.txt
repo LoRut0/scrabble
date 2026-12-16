@@ -26,6 +26,7 @@ add_executable(${PROJECT_NAME}
     game/ScrabbleGame.cpp
     api/Cors.cpp
     api/board_templates.cpp
+    api/custom_dictionaries.cpp
     api/field_json.cpp
     api/game_profiles.cpp
     api/http.cpp

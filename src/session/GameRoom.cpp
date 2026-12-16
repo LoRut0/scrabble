@@ -108,9 +108,9 @@ GameRoom::PlayerAction GameRoom::from_string(const std::string &str) {
 }
 
 GameRoom::GameRoom(u_int64_t game_id, const RoomPlayer &host, ScrabbleGame &&game,
-                   bool show_drafts, OnClose on_close)
+                   bool show_drafts, std::string dictionary_name, OnClose on_close)
     : game_id_{game_id}, game_(std::move(game)), show_drafts_(show_drafts),
-      on_close_(std::move(on_close)),
+      dictionary_name_(std::move(dictionary_name)), on_close_(std::move(on_close)),
       players_{host} {}
 
 u_int64_t GameRoom::game_id() const { return game_id_; }
@@ -327,6 +327,8 @@ std::string GameRoom::json_game_state_for_user(int user_id) {
     json_vb["public"]["hand_size"] = hand_size();
     json_vb["public"]["joker_scoring"] = joker_scoring();
     json_vb["public"]["show_drafts"] = show_drafts_;
+    if (!dictionary_name_.empty())
+        json_vb["public"]["dictionary_name"] = dictionary_name_;
     return formats::json::ToStableString(json_vb.ExtractValue());
 }
 

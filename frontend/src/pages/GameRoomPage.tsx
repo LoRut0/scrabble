@@ -112,6 +112,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                         )}
                         {lobby?.public && <p>Фишек на руке · {lobby.public.hand_size}</p>}
                         <p>Очки за джокера · {jokerScoringLabels[jokerScoring]}</p>
+                        {lobby?.public?.dictionary_name && <p>Словарь хозяина · {lobby.public.dictionary_name}</p>}
                         {lobby?.public?.show_drafts && <p>Все игроки видят черновики друг друга.</p>}
                         {canStart && waitingForPlayers && <p>Дождитесь, пока все игроки войдут в комнату.</p>}
                         {!canStart && <p>Дождитесь, пока создатель комнаты начнёт игру.</p>}
@@ -146,6 +147,7 @@ export function GameRoomPage({ session, id }: { session: Session; id: number }) 
                     {mine ? 'Ваш ход' : snapshot.public.player_count > 2 && currentNick
                       ? 'Сейчас ходит ' + currentNick : 'Ход соперника'}
                   </strong>
+                  {snapshot.public.dictionary_name && <p>Словарь хозяина · {snapshot.public.dictionary_name}</p>}
                   {snapshot.public.show_drafts && <p>{mine
                     ? 'Ваш черновик виден всем игрокам.'
                     : 'Пунктиром отмечены фишки в черновике соперника.'}</p>}

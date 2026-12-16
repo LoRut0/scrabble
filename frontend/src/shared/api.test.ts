@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
-import { boardTemplates, gameProfiles, getFieldTemplate, getPlayerProfile, listRooms, signIn } from './api'
+import {
+  boardTemplates, defaultDictionaryRules, dictionaries, gameProfiles, getDictionary, getFieldTemplate,
+  getPlayerProfile, listRooms, searchDictionary, setDictionaryRules, setDictionaryWord, signIn, updateRoom,
+} from './api'
 import { changedRules } from './field'
 
 const field = { width: 2, height: 1, prices: [[0], [4]] }
@@ -204,5 +207,58 @@ describe('game settings responses', () => {
   it('rejects a well-formed template with the wrong dimensions', async () => {
     respond(field)
     await expect(getFieldTemplate('token', 1, 2, new AbortController().signal)).rejects.toThrow(ZodError)
+  })
+})
+
+describe('personal dictionaries', () => {
+  it('handles a known but excluded word separately from an unknown one', async () => {
+    const data = { word: 'москва', status: 'excluded', matches: [] }
+    respond(data)
+    await expect(searchDictionary('token', 'Москва', new AbortController().signal)).resolves.toEqual(data)
+  })
+
+  it('checks dictionary IDs and normalized words before displaying rules', async () => {
+    respond({ dictionary_id: 8, modifiers: { дом: false }, rules: defaultDictionaryRules })
+    await expect(getDictionary('token', 7)).rejects.toThrow(ZodError)
+    respond({ dictionary_id: 7, modifiers: { ёлка: false }, rules: defaultDictionaryRules })
+    await expect(getDictionary('token', 7)).rejects.toThrow(ZodError)
+    respond({ dictionaries: [], saved_dictionary_id: 7 })
+    await expect(dictionaries('token', { action: 'save-dictionary', name: 'Дом' })).rejects.toThrow(ZodError)
+  })
+
+  it('resets just one word and sends only the selected ID when creating a room', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ dictionary_id: 7, modifiers: { кот: true } }))
+      .mockResolvedValueOnce(new Response('12'))
+    vi.stubGlobal('fetch', fetch)
+    const request = { action: 'set-dictionary-word', dictionary_id: 7, word: 'дом', allowed: null } as const
+    expect(await setDictionaryWord('token', 7, 'дом', null)).toEqual({ кот: true })
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ ...request, token: 'token' })
+    const room = { action: 'create', profile_id: 0, dictionary_id: 7 } as const
+    expect(await updateRoom('token', room)).toBe(12)
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ ...room, token: 'token' })
+  })
+
+  it('saves filters separately and checks the selected dictionary for search results', async () => {
+    const rules = { ...defaultDictionaryRules, mode: 'custom' as const, parts_of_speech: ['VERB' as const] }
+    const hit = { dictionary_id: 7, word: 'роза', status: 'allowed', allowed: false, matches: [] }
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ dictionary_id: 7, rules }))
+      .mockResolvedValueOnce(Response.json(hit)).mockResolvedValueOnce(Response.json(hit))
+    vi.stubGlobal('fetch', fetch)
+    expect(await setDictionaryRules('token', 7, rules)).toEqual(rules)
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      token: 'token', action: 'set-dictionary-rules', dictionary_id: 7, rules,
+    })
+    const signal = new AbortController().signal
+    expect(await searchDictionary('token', 'роза', signal, 7)).toEqual(hit)
+    expect(JSON.parse(fetch.mock.calls[1][1].body).dictionary_id).toBe(7)
+    await expect(searchDictionary('token', 'роза', signal, 8)).rejects.toThrow(ZodError)
+  })
+
+  it('rejects unknown categories, duplicate tags and incomplete part of speech settings', async () => {
+    for (const invalid of [{ exclude: ['Other'] }, { exclude: ['Name', 'Name'] },
+      { mode: 'custom' }, { parts_of_speech: ['NOUN'] }, { mode: 'custom', parts_of_speech: ['sing'] }]) {
+      respond({ dictionary_id: 7, modifiers: {}, rules: { ...defaultDictionaryRules, ...invalid } })
+      await expect(getDictionary('token', 7)).rejects.toThrow(ZodError)
+    }
   })
 })

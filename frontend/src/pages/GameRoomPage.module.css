@@ -61,7 +61,7 @@
 .dialog p:not([role]) { color: var(--muted); }
 .hint { color: var(--muted); margin-top: 10px; text-align: center; font-size: 13px; }
 .hint strong { font-size: 15px; }
-.hint strong, .warning { overflow-wrap: anywhere; }
+.hint, .dialog, .warning { overflow-wrap: anywhere; }
 .hint strong[data-turn=true] { color: var(--green); }
 .hint p { margin-top: 3px; }
 .error { color: var(--red); }

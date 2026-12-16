@@ -23,6 +23,8 @@
 .profile span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 30ch; }
 .exit { padding: 8px; }
 .back { white-space: nowrap; }
+.book { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--muted); }
+.book:hover, .book[aria-current] { color: var(--blue); }
 .back:hover, .profile:hover, .exit:hover { color: var(--blue); }
 
 @media (max-width: 600px) {
@@ -30,4 +32,6 @@
   .brand { font-size: 1.35em; }
   .home:has(+ .back) { display: none; }
   .profile { padding: 9px; }
+  .book { min-width: 32px; justify-content: center; }
+  .book span { display: none; }
 }

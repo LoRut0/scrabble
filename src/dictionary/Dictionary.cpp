@@ -92,19 +92,26 @@ struct Analysis {
     }
 };
 
+bool IsRussianLetter(char32_t ch) {
+    return (ch >= U'А' && ch <= U'я') || ch == U'Ё' || ch == U'ё';
+}
+
+char16_t NormalizeLetter(char32_t ch, bool fold_yo) {
+    if (ch >= U'А' && ch <= U'Я')
+        ch += U'а' - U'А';
+    if (ch == U'Ё' || ch == U'ё')
+        return fold_yo ? u'е' : u'ё';
+    return static_cast<char16_t>(ch);
+}
+
+// Raw lookups and prefixes need not be valid whole words on the board.
 std::u16string Normalize(std::u32string_view word, bool fold_yo) {
     std::u16string result;
     result.reserve(word.size());
     for (char32_t ch : word) {
-        if (ch >= U'А' && ch <= U'Я')
-            ch += U'а' - U'А';
-        if (ch == U'Ё')
-            ch = U'ё';
-        if (fold_yo && ch == U'ё')
-            ch = U'е';
         if (ch > 0xffff || (ch >= 0xd800 && ch <= 0xdfff))
             return {};
-        result.push_back(static_cast<char16_t>(ch));
+        result.push_back(NormalizeLetter(ch, fold_yo));
     }
     return result;
 }
@@ -204,8 +211,8 @@ struct Dictionary::Data {
         std::sort(aliases.begin(), aliases.end(), less);
     }
 
-    Verdict Lookup(std::u16string_view key, bool fold_yo,
-                   const std::vector<bool> *allowed = nullptr) const {
+    template <typename Accept>
+    Verdict Lookup(std::u16string_view key, bool fold_yo, Accept accept) const {
         auto result = Verdict::Unknown;
         const auto search = [&](const std::vector<Entry> &index) {
             auto it = std::lower_bound(
@@ -214,7 +221,7 @@ struct Dictionary::Data {
                     return Spelling(entry) < value;
                 });
             for (; it != index.end() && Spelling(*it) == key; ++it) {
-                if (!allowed || (*allowed)[it->analysis])
+                if (accept(it->analysis))
                     return Verdict::Allowed;
                 result = Verdict::Disallowed;
             }
@@ -232,7 +239,8 @@ Dictionary::Dictionary(const std::filesystem::path &path)
     : data_(std::make_shared<const Data>(path)) {}
 
 bool Dictionary::Contains(std::u32string_view word, bool fold_yo) const {
-    return data_->Lookup(Normalize(word, fold_yo), fold_yo) == Verdict::Allowed;
+    return data_->Lookup(Normalize(word, fold_yo), fold_yo,
+                         [](auto) { return true; }) == Verdict::Allowed;
 }
 
 Rules Rules::Erudit() {
@@ -251,22 +259,118 @@ WordChecker::WordChecker(Dictionary dictionary, const Rules &rules)
     for (const auto &analysis : dictionary_.data_->analyses)
         allowed_.push_back(analysis.Matches(rules));
     for (const auto &word : rules.allow_words)
-        exceptions_[Normalize(word, fold_yo_)] = true;
+        SetException(word, true);
     for (const auto &word : rules.deny_words)
-        exceptions_[Normalize(word, fold_yo_)] = false;
+        SetException(word, false);
+}
+
+WordChecker WordChecker::WithRules(const Rules &rules) const {
+    return WordChecker(dictionary_, rules);
+}
+
+bool WordChecker::IsValidLength(std::size_t length) const {
+    return length >= min_length_ && length <= max_length_;
+}
+
+std::optional<std::u16string>
+WordChecker::ValidateAndNormalize(std::u32string_view word) const {
+    if (!IsValidLength(word.size()))
+        return std::nullopt;
+    std::u16string key;
+    key.reserve(word.size());
+    for (const auto ch : word) {
+        if (!IsRussianLetter(ch))
+            return std::nullopt;
+        key.push_back(NormalizeLetter(ch, fold_yo_));
+    }
+    return key;
+}
+
+std::u32string WordChecker::CanonicalWord(std::u32string_view word) const {
+    const auto key = ValidateAndNormalize(word);
+    if (!key)
+        return {};
+    return {key->begin(), key->end()};
+}
+
+SearchResult WordChecker::Search(std::u32string_view word, std::size_t limit,
+                                 const std::optional<Rules> &filters) const {
+    const auto key = ValidateAndNormalize(word);
+    if (!key)
+        return {};
+    const auto verdict = CheckKey(*key);
+    bool passes = verdict == Verdict::Allowed;
+    if (filters) {
+        // A preview only needs the analyses of this spelling. Compile the
+        // full table once the player actually creates a room.
+        const auto &data = *dictionary_.data_;
+        passes = data.Lookup(*key, fold_yo_, [&](auto id) {
+            return data.analyses[id].Matches(*filters);
+        }) == Verdict::Allowed;
+    }
+    return {{key->begin(), key->end()}, verdict, CompletionsForKey(*key, limit),
+            passes};
+}
+
+std::vector<std::u32string>
+WordChecker::Completions(std::u32string_view prefix, std::size_t limit) const {
+    return CompletionsForKey(Normalize(prefix, fold_yo_), limit);
+}
+
+std::vector<std::u32string>
+WordChecker::CompletionsForKey(std::u16string_view key, std::size_t limit) const {
+    if (key.empty() || !limit)
+        return {};
+    const auto &data = *dictionary_.data_;
+    std::vector<std::u32string> result;
+    // Each index is sorted. Take at most 'limit' distinct words from each,
+    // then merge folded ё spellings with the regular ones.
+    const auto collect = [&](const auto &index) {
+        auto it = std::lower_bound(index.begin(), index.end(), key,
+                                   [&](auto entry, const auto &value) {
+                                       return data.Spelling(entry) < value;
+                                   });
+        const auto start = result.size();
+        std::u16string_view previous;
+        for (; it != index.end() && result.size() - start < limit; ++it) {
+            const auto word = data.Spelling(*it);
+            if (!word.starts_with(key))
+                break;
+            if (word == key || word == previous ||
+                (fold_yo_ && word.find(u'ё') != word.npos))
+                continue;
+            previous = word;
+            // OpenCorpora also contains hyphenated and non-Russian forms.
+            if (IsValidLength(word.size()) &&
+                std::all_of(word.begin(), word.end(), IsRussianLetter))
+                result.emplace_back(word.begin(), word.end());
+        }
+    };
+    collect(data.forms);
+    if (fold_yo_)
+        collect(data.aliases);
+    std::sort(result.begin(), result.end());
+    result.erase(std::unique(result.begin(), result.end()), result.end());
+    if (result.size() > limit)
+        result.resize(limit);
+    return result;
+}
+
+void WordChecker::SetException(std::u32string_view word, bool allowed) {
+    if (auto key = ValidateAndNormalize(word))
+        exceptions_[std::move(*key)] = allowed;
 }
 
 Verdict WordChecker::Check(std::u32string_view word) const {
-    if (word.size() < min_length_ || word.size() > max_length_)
-        return Verdict::Invalid;
-    for (const auto ch : word) {
-        if (!(ch >= U'А' && ch <= U'я') && ch != U'Ё' && ch != U'ё')
-            return Verdict::Invalid;
-    }
-    const auto key = Normalize(word, fold_yo_);
+    const auto key = ValidateAndNormalize(word);
+    return key ? CheckKey(*key) : Verdict::Invalid;
+}
+
+Verdict WordChecker::CheckKey(const std::u16string &key) const {
     if (const auto it = exceptions_.find(key); it != exceptions_.end())
         return it->second ? Verdict::Allowed : Verdict::Disallowed;
-    return dictionary_.data_->Lookup(key, fold_yo_, &allowed_);
+    return dictionary_.data_->Lookup(key, fold_yo_,
+                                     [&](auto id) { return allowed_[id]; });
 }
 
 } // namespace scrabble::dictionary

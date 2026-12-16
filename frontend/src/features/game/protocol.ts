@@ -7,6 +7,7 @@ import { JokerScoring, jokerScoringSchema, matchesField, rulesSchema } from '../
 const roomRules = rulesSchema.safeExtend({
   joker_scoring: jokerScoringSchema.default(JokerScoring.Zero),
   show_drafts: z.boolean().optional(),
+  dictionary_name: z.string().min(1).optional(),
 })
 
 const tile = z.object({
